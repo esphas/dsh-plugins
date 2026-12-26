@@ -1,0 +1,33 @@
+{
+  "name": "multiverse",
+  "version": "0.3.1",
+  "private": true,
+  "description": "Run self-driving Windows GUI tests on a private desktop.",
+  "type": "module",
+  "engines": { "dsh": "=0.3.0-rc.5" },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "=0.3.0-rc.5",
+    "@deepseek-ai/dsh-typert-protocol": "=0.3.0-rc.5",
+    "@deepseek-ai/cordis": "4.2.1"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-tools": { "optional": true },
+    "@deepseek-ai/dsh-typert-protocol": { "optional": true },
+    "@deepseek-ai/cordis": { "optional": true }
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": ["index.js", "dispatch.js", "preview.js", "remote.js", "client.js", "dist/multiverse.exe", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md", "scripts/Assert-Multiverse.ps1", "scripts/smoke-linked.mjs", "test/WindowProbe.cs", "test/PreviewProbe.cs"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": { "platform": "web", "immediately": true, "inject": ["@deepseek-ai/dsh-api-gateway", "@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-slots", "@deepseek-ai/dsh-client-ui-sidebar-right"] }
+  },
+  "scripts": {
+    "build": "pwsh -NoProfile -File scripts/build.ps1",
+    "test": "node --test test/*.test.mjs"
+  }
+}

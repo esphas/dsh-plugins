@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Multiverse",
+    "description": "Run GUI tests with desktop_exec. Click the monitor in the composer to open Private desktop in the right sidebar for settings, running projects and live preview. Preview requires full access. Requires Windows x64, local pwsh 7 and a non-read-only session. Only run trusted programs: files, network, clipboard, audio and physical input are shared."
+  }
+}
