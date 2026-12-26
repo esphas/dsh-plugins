@@ -1,0 +1,2 @@
+# DSH supplies these peers at runtime. A second local Cordis breaks service identity.
+autoInstallPeers: false
