@@ -1,0 +1,18 @@
+{
+  "dsh-session-delete": {
+    "entries": {
+      "session-deletion-runtime": "./runtime",
+      "session-deletion-persistence": "./persistence",
+      "session-deletion-agent-loop": "./agent-loop",
+      "session-deletion-schedule": "./schedule",
+      "session-deletion": "."
+    }
+  },
+  "multiverse": {
+    "entries": { "multiverse": "." }
+  },
+  "dsh-composer-enter-bindings": {
+    "entries": { "composer-enter-bindings": "." },
+    "reviewedDsh": ["0.3.0-rc.5"]
+  }
+}

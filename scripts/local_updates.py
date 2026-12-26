@@ -1,0 +1,393 @@
+"""Persistent, opt-in batches for registered Windows Desktop bundles. No startup hooks."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import desktop_lifecycle as desktop
+from publish_session_delete import (BUNDLES, EXE, ROOT, Publisher, atomic_record, digest, in_job,
+                                    launch, physical, registered_bundles, release_version, require, snapshot, utc)
+
+ALLOWED = tuple(BUNDLES)
+FINAL = {'confirmed', 'cancelled', 'rolled-back'}
+STAGED = {'pending', 'waiting', 'verifying', 'blocked'}
+DIRTY = {'committing', 'rolling-back', 'recovery-required'}
+ANCHOR = EXE.parent / 'resources/app.asar/dsh/node_modules/@deepseek-ai/dsh'
+
+
+def read(path):
+    physical(path)
+    return json.loads(path.read_bytes())
+
+
+def installation():
+    # A replacement Desktop (even a different build of the same version) needs review.
+    def identity(path):
+        s = path.stat()
+        return [s.st_size, s.st_mtime_ns, s.st_ino]
+    return [identity(EXE), identity(EXE.parent / 'resources/app.asar')]
+
+
+def validator(root):
+    script = root / 'scripts/check-local-links.mjs'
+    physical(script)
+    registry = root / 'scripts/local-bundles.json'
+    require(registered_bundles(registry) == BUNDLES, 'Bundle registry changed; audit again')
+    return digest([script.read_text(encoding='utf-8'), registry.read_text(encoding='utf-8')])
+
+
+def plan_digest(data):
+    return digest([data[k] for k in ('id', 'profile', 'runtime', 'install', 'validator', 'items')])
+
+
+def linked_check(root, pubs, runtime):
+    env = dict(os.environ, ELECTRON_RUN_AS_NODE='1', DSH_INSTALL_DIR=str(ANCHOR))
+    result = subprocess.run([EXE, '--expose-internals', root / 'scripts/check-local-links.mjs', runtime,
+                             *(p.next for p in pubs)], env=env, cwd=root, stdin=subprocess.DEVNULL,
+                            capture_output=True, encoding='utf-8', errors='replace', timeout=45,
+                            creationflags=subprocess.CREATE_NO_WINDOW)
+    require(result.returncode == 0 and f'PASS: DSH {runtime},' in result.stdout,
+            'Profile check failed: ' + (result.stderr or result.stdout)[-1600:])
+    return result.stdout.strip()
+
+
+def layout(pub, item):
+    """Classify both sides of each rename from pinned contents, not just the last receipt."""
+    physical(pub.base)
+    require(pub.link.resolve(strict=False) == pub.current, f'Wrong link: {pub.name}')
+    def fingerprint(path):
+        return digest(snapshot(path)) if os.path.lexists(path) else None
+    old, new = item['before'], item['after']
+    state = (fingerprint(pub.current), fingerprint(pub.next), fingerprint(pub.backup(item)))
+    known = {(old, new, None): 'original', (None, new, old): 'gap', (new, None, old): 'updated'}
+    require(state in known, f'Unexpected directory contents: {pub.name}; manual review required')
+    return known[state]
+
+
+class Queue:
+    def __init__(self, root, profile):
+        self.root, self.profile = root, profile
+        self.pubs = {name: Publisher(root, profile, name) for name in ALLOWED}
+        self.lock = self.pubs[ALLOWED[0]].exclusive
+        self.folder = root / '.local-releases/.updates'
+        self.folder.mkdir(exist_ok=True)
+        physical(self.folder)
+        self.file = self.folder / 'current.json'
+
+    def load(self, txid=None):
+        data = read(self.file)
+        require(data['schema'] == 1 and re.fullmatch('[0-9a-f]{32}', data['id']), 'Invalid queue record')
+        require(txid is None or data['id'] == txid, 'Stale transaction id')
+        require(data['profile'] == str(self.profile), 'Profile changed')
+        require(data['items'] and set(data['items']) <= set(ALLOWED), 'Unknown plugin')
+        require(data['plan'] == plan_digest(data), 'Transaction changed; review required')
+        return data
+
+    def write(self, data, state, detail='', *, event=None, **fields):
+        physical(self.folder)
+        new = dict(data, state=state, updated=utc(time.time()), detail=detail, **fields)
+        # Preserve the prior attempt, including receipts created before event tracking.
+        history = list(data.get('events', []))
+        if not history and 'state' in data:
+            history.append(self.event(data, data['state']))
+        history.append(self.event(new, event or state))
+        new['events'] = history
+        atomic_record(self.file, new)
+        data.update(new)
+
+    @staticmethod
+    def event(record, name):
+        return dict(event=name, **{k: record[k] for k in ('updated', 'attempt', 'pid', 'target', 'detail',
+                                                          'reopen', 'launchedPid') if k in record})
+
+    def pairs(self, data):
+        return [(self.pubs[name], item) for name, item in data['items'].items()]
+
+    def verify(self, data):
+        require(installation() == data['install'], 'Desktop installation changed; audit again')
+        require(validator(self.root) == data['validator'], 'Combined validator changed; audit again')
+        for pub, item in self.pairs(data):
+            pub.verify(item)
+
+    def smoke(self, data, guard, progress=None):
+        self.verify(data)
+        logs = []
+        for pub, item in self.pairs(data):
+            guard()
+            pub.verify(item)
+            if progress:
+                progress('checking:' + pub.name)
+            logs.append(pub.smoke())
+        guard()
+        self.verify(data)
+        if progress:
+            progress('checking:linked-profile')
+        logs.append(linked_check(self.root, [p for p, _ in self.pairs(data)], data['runtime']))
+        guard()
+        self.verify(data)
+        return logs
+
+    def stage(self, pins, runtime):
+        with self.lock():
+            if self.file.exists():
+                old = self.load()
+                require(old['state'] in FINAL, 'Unfinished batch; inspect status first')
+                atomic_record(self.folder / (old['id'] + '.json'), old)
+            require(pins and set(pins) <= set(ALLOWED), 'Select a supported plugin')
+            require(re.fullmatch(r'\d+\.\d+\.\d+(-[\w.-]+)?', runtime), 'Pin an exact Desktop version')
+            items = {}
+            for name, (version, sha) in pins.items():
+                require(re.fullmatch('[0-9a-fA-F]{64}', sha), 'Pin the reviewed archive SHA-256')
+                items[name] = self.pubs[name].inspect(version, sha)
+            txid = uuid.uuid4().hex
+            install = installation()
+            data = dict(schema=1, id=txid, profile=str(self.profile), items=items, runtime=runtime, install=install,
+                        validator=validator(self.root), created=utc(time.time()))
+            data['plan'] = plan_digest(data)
+            logs = self.smoke(data, lambda: None)
+            self.write(data, 'pending', preflight=logs)
+            return data
+
+    def status(self):
+        if not self.file.exists():
+            return {'state': 'empty'}
+        try:
+            with self.lock():
+                data = self.load()
+                data['locked'] = False
+        except RuntimeError as exc:
+            if 'already pending' not in str(exc):
+                raise
+            data = self.load()
+            data['locked'] = True
+        if not data['locked'] and data['state'] in ('waiting', 'verifying', 'committing', 'rolling-back'):
+            data['interruptedDuring'] = data['state']
+            data['state'] = 'interrupted'
+        return data
+
+    def diagnose(self):
+        # Works even when all plugin modules were rejected. No profile load or code from
+        # installed bundles. Use DSH's own evaluator, not a second semver implementation.
+        installed = {}
+        for name, pub in self.pubs.items():
+            try:
+                require(pub.link.resolve(strict=True) == pub.current, f'Unexpected link: {name}')
+                installed[name] = read(pub.current / 'package.json')
+            except (OSError, ValueError, RuntimeError) as exc:
+                installed[name] = {'error': str(exc)}
+        script = """
+        const path = require('node:path');
+        const local = require('node:module').createRequire(path.join(process.env.DSH_INSTALL_DIR, 'package.json'));
+        const {getDshRuntimeVersion, evaluatePluginCompatibility} = local('@deepseek-ai/dsh-app-boot');
+        const version = getDshRuntimeVersion(), packages = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+        for (const [name, m] of Object.entries(packages)) {
+          if (m.error) continue;
+          if (m.name !== name) throw Error('Unexpected package ' + name);
+          packages[name] = {version:m.version, requirement:m.engines?.dsh,
+                            admitted:evaluatePluginCompatibility(m,{},version) === undefined};
+        }
+        console.log(JSON.stringify({version,packages}));
+        """
+        result = subprocess.run([EXE, '-e', script], input=json.dumps(installed), capture_output=True,
+                                env=dict(os.environ, ELECTRON_RUN_AS_NODE='1', DSH_INSTALL_DIR=str(ANCHOR)),
+                                creationflags=subprocess.CREATE_NO_WINDOW, encoding='utf-8', timeout=20)
+        require(result.returncode == 0, result.stderr[-1200:])
+        report = json.loads(result.stdout)
+        state = self.status()
+        report['queue'] = {k: state[k] for k in ('state', 'id', 'locked', 'detail') if k in state}
+        if 'items' in state:
+            report['sameInstallation'] = installation() == state['install']
+            for name, item in state['items'].items():
+                report['packages'][name]['target'] = item['new']
+        return report
+
+    def cancel(self, txid):
+        data = self.load(txid)
+        require(data['state'] in STAGED, 'Cannot cancel a committing or completed batch')
+        if data['state'] in ('waiting', 'verifying') and self.status()['locked']:
+            desktop.signal_cancel(data['attempt'])
+            return 'Cancellation signalled; check status (not yet confirmed).'
+        with self.lock():
+            data = self.load(txid)
+            require(data['state'] in STAGED, 'Too late to cancel')
+            self.write(data, 'cancelled')
+            return 'Cancelled; all release trees retained.'
+
+    def restore(self, data, reason):
+        # A crash can leave the second package half-applied even if the first has completed.
+        # Validate the entire layout before moving anything. Repeating recovery is safe.
+        desktop.require_closed()
+        states = [(pub, item, layout(pub, item)) for pub, item in self.pairs(data)]
+        self.write(data, 'rolling-back', reason)
+        for pub, item, state in reversed(states):
+            if state == 'original':
+                continue
+            desktop.require_closed()
+            if state == 'updated':
+                pub.current.rename(pub.next)
+            pub.backup(item).rename(pub.current)
+            require(layout(pub, item) == 'original', 'Recovery failed')
+        self.write(data, 'rolled-back', reason)
+
+    def recover(self, txid):
+        with self.lock():
+            data = self.load(txid)
+            require(data['state'] in DIRTY, 'No partial switch to restore')
+            self.restore(data, 'Explicit offline recovery')
+
+    def commit(self, data, check):
+        def guard():
+            check()
+            desktop.require_closed()
+        try:
+            guard()
+            self.write(data, 'verifying')
+            logs = self.smoke(data, guard, lambda name: self.write(data, 'verifying', event=name))
+            require(self.load(data['id'])['plan'] == data['plan'], 'Queue changed')
+            guard()
+        except desktop.Cancelled as exc:
+            self.write(data, 'cancelled', str(exc))
+            return
+        except Exception as exc:
+            self.write(data, 'blocked', str(exc))
+            raise
+        self.write(data, 'committing', verification=logs)
+        try:
+            check()  # close the cancellation race as the receipt leaves 'verifying'
+        except desktop.Cancelled as exc:
+            self.write(data, 'cancelled', str(exc))
+            return
+        try:
+            for pub, item in self.pairs(data):
+                pub.verify(item)
+                desktop.require_closed()
+                # No IO between the two moves other than the moves themselves.
+                backup = pub.backup(item)
+                pub.current.rename(backup)
+                try:
+                    pub.next.rename(pub.current)
+                except Exception:
+                    backup.rename(pub.current)
+                    raise
+                require(layout(pub, item) == 'updated', 'Verification failed after rename')
+                self.write(data, 'committing', event='switched:' + pub.name)
+            require(installation() == data['install'], 'Desktop changed during publication')
+            self.write(data, 'applied')
+        except Exception as exc:
+            try:
+                self.restore(data, str(exc))
+            except Exception as rollback:
+                self.write(data, 'recovery-required', f'{exc}; recovery: {rollback}')
+            raise
+
+    def worker(self, request):
+        require(not in_job(), 'Worker is not independent')
+        with self.lock(), desktop.ExitWatch() as watch:
+            data = self.load(request['id'])
+            require(data['plan'] == request['plan'] and data['state'] in STAGED, 'Batch changed')
+            self.verify(data)
+            watch.bind(request['attempt'], request['target'])
+            print('READY ' + data['id'], flush=True)
+            if sys.stdin.readline().strip() != data['id']:
+                return
+            self.write(data, 'waiting', target=request['target'], attempt=request['attempt'],
+                       independent=True, pid=os.getpid(), reopen=request['reopen'])
+            print('WAITING ' + data['id'], flush=True)
+            sys.stdin.close()
+            sys.stdout.close()
+            try:
+                watch.wait(lambda remaining: self.write(data, 'waiting', remaining, event='target-exited'))
+            except desktop.Cancelled as exc:
+                self.write(data, 'cancelled', str(exc))
+                return
+            except Exception as exc:
+                self.write(data, 'blocked', str(exc))
+                return
+            self.commit(data, watch.check)
+            if data['state'] == 'applied' and data['reopen']:
+                try:
+                    require(installation() == data['install'], 'Desktop changed after publication')
+                    pid = desktop.reopen()
+                except Exception as exc:
+                    self.write(data, 'applied', 'Reopen skipped: ' + str(exc), event='reopen-skipped')
+                else:
+                    self.write(data, 'applied', event='reopen-launched', launchedPid=pid)
+
+    def arm(self, txid, reopen):
+        with self.lock():
+            data = self.load(txid)
+            require(data['state'] in STAGED, 'Batch cannot be armed')
+            self.verify(data)
+            request = dict(id=txid, plan=data['plan'], target=desktop.target(), attempt=uuid.uuid4().hex, reopen=reopen)
+        env = desktop.user_environment()
+        env['DSH_PROFILE_DIR'] = str(self.profile)
+        # Use the same PowerShell resolution as the successful preflight for smoke tests only.
+        for key in list(env):
+            if key.upper() == 'PATH':
+                env[key] = os.environ['PATH']
+        child = launch([sys.executable, '-I', '-B', str(Path(__file__).resolve()), 'worker'], request, env)
+        return dict(request, pid=child.pid)
+
+    def confirm(self, txid):
+        # Human/Agent attestation only after checking the live Host and Client, never automatic.
+        with self.lock():
+            data = self.load(txid)
+            require(data['state'] == 'applied', 'Not awaiting live confirmation')
+            require(installation() == data['install'] and desktop.target() != data['target'], 'Check the new runtime')
+            for pub, item in self.pairs(data):
+                require(layout(pub, item) == 'updated' and release_version(pub.link, pub.name) == item['new'], 'Wrong version')
+            self.write(data, 'confirmed', 'Live checks attested by operator')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_subparsers(dest='mode', required=True)
+    stage = actions.add_parser('stage')
+    stage.add_argument('--runtime', required=True)
+    stage.add_argument('--package', nargs=3, action='append', required=True, metavar=('NAME', 'VERSION', 'SHA256'))
+    for name in ('arm', 'cancel', 'recover', 'confirm'):
+        command = actions.add_parser(name)
+        command.add_argument('id')
+        if name == 'arm':
+            command.add_argument('--reopen', action='store_true')
+    actions.add_parser('status')
+    actions.add_parser('diagnose')
+    actions.add_parser('worker')
+    args = parser.parse_args()
+    profile = Path(os.getenv('DSH_PROFILE_DIR') or Path(os.getenv('DSH_HOME') or Path.home() / '.dsh') / 'profiles/desktop')
+    require(profile.is_absolute() and profile.name == 'desktop', 'Expected Windows Desktop profile')
+    queue = Queue(ROOT, profile)
+    if args.mode == 'worker':
+        queue.worker(json.loads(sys.stdin.readline()))
+        return
+    if args.mode == 'stage':
+        pins = {name: (version, sha) for name, version, sha in args.package}
+        require(len(pins) == len(args.package), 'Duplicate package')
+        result = queue.stage(pins, args.runtime)
+    elif args.mode == 'status':
+        result = queue.status()
+    elif args.mode == 'diagnose':
+        result = queue.diagnose()
+    elif args.mode == 'arm':
+        result = queue.arm(args.id, args.reopen)
+    elif args.mode == 'cancel':
+        result = queue.cancel(args.id)
+    else:
+        getattr(queue, args.mode)(args.id)
+        result = queue.status()
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as exc:
+        if not sys.stdout.closed:
+            print('ERROR:', exc, flush=True)
+        sys.exit(1)
