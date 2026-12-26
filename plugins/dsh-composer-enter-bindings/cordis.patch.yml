@@ -1,0 +1,3 @@
+- insert:
+    - id: composer-enter-bindings
+      name: dsh-composer-enter-bindings

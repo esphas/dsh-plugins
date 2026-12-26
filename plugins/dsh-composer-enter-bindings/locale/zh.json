@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "输入框 Enter 键位",
+    "description": "选择对话输入框的 Enter 键行为。标准：Enter 发送，可用时 Ctrl/Cmd+Enter 以另一方式发送（否则排队），Shift+Enter 换行。互换：Enter 换行，Ctrl/Cmd+Enter 发送，可用时 Shift+Enter 以另一方式发送。在「设置 > 通用 > 输入框 Enter 快捷键」中切换。原有的「繁忙时的发送行为」设置仍决定回合运行时的默认发送使用排队还是插话。快捷键参考仍显示标准键位。"
+  }
+}

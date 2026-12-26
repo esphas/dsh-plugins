@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Composer Enter bindings",
+    "description": "Choose how the composer's Enter keys behave. Standard: Enter sends, Ctrl/Cmd+Enter uses the other delivery when available (Queue otherwise), Shift+Enter adds a line. Swapped: Enter adds a line, Ctrl/Cmd+Enter sends, Shift+Enter uses the other delivery when available. Change it in Settings > General > Composer Enter shortcuts. The Send behavior while busy setting still chooses whether the primary delivery uses Queue or Steer while a turn is running. The keyboard-shortcut reference continues to show the standard labels."
+  }
+}
