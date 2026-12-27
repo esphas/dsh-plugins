@@ -116,9 +116,9 @@ export function patchSchedule(source, version = SCHEDULE_VERSION) {
   next = replaceOnce(next,
     '  async [Service.init](): Promise<void> {\n    await this.initialized\n  }',
     '  async [Service.init](): Promise<void> {\n    await this.initialized\n    sessionDeletionRuntime(this.ctx)\n  }\n\n' + checker.trimEnd())
-  next = replaceOnce(next,
-    '  private async validateTarget(target: ScheduleTarget, signal?: AbortSignal): Promise<void> {\n',
-    '  private async validateTarget(target: ScheduleTarget, signal?: AbortSignal): Promise<void> {\n'
+  const validateTarget = '  private async validateTarget(target: ScheduleStoredTarget, signal?: AbortSignal): Promise<void> {\n'
+  next = replaceOnce(next, validateTarget,
+    validateTarget
       + '    const deletion = sessionDeletionRuntime(this.ctx)\n'
       + "    if (target.kind !== 'new') deletion.assertTargetAvailable(target.sessionId)\n")
   next = replaceOnce(next,

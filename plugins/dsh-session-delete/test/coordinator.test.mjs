@@ -38,8 +38,17 @@ function fixture(options = {}) {
     },
   };
   const workspaces = {
-    list: () => [{ async detachSession(id) { events.push(`detach:${id}`); if (options.cleanupFailure) throw new Error('workspace unavailable'); } }],
-    async unpinSession() {}, async unarchiveSession() {},
+    async stopDeletionSet(root, ids) {
+      assert.equal(ids[0], root);
+      events.push(`stop:${root}`);
+      if (options.stopFailure) throw new Error('stop timed out');
+    },
+    enqueueOperation: action => action(),
+    async forgetDeletedSessions(ids) {
+      if (options.cleanupFailure) throw new Error('workspace unavailable');
+      return { gone: ids, remaining: options.remaining ?? [] };
+    },
+    announceDeletion(ids) { events.push(`gone:${ids[0]}`); },
   };
   const subagents = { async drainDescendants() { events.push('drain-tree'); } };
   const coordinator = new DeletionCoordinator({ runtime, journal, persistence, agents, sessions, subagents, schedule, workspaces,
@@ -62,9 +71,23 @@ test('deletes root and owned cold descendants, preserving independent fork', asy
   assert.deepEqual([...f.stored.keys()], ['fork']);
   const firstDelete = f.events.findIndex(item => item.startsWith('delete:'));
   assert.ok(f.events.indexOf('close:root') < firstDelete);
+  assert.ok(f.events.indexOf('stop:root') >= 0 && f.events.indexOf('stop:root') < f.events.indexOf('close:root'));
   assert.ok(f.events.indexOf('close:child') < firstDelete);
   assert.equal(f.events.slice(0, firstDelete).filter(item => item.startsWith('lock:')).length, 3);
   assert.throws(() => f.runtime.assertTargetAvailable('root'));
+});
+
+test('Workspace stop timeout preserves storage; remaining members prevent commit and announcement', async () => {
+  const f = fixture({ stopFailure: true });
+  await assert.rejects(f.coordinator.delete('root'), /stop timed out/);
+  assert.equal(f.journal.operation('root').phase, 'closing');
+  assert.equal(f.events.some(item => item.startsWith('lock:')), false);
+  f.options.stopFailure = false;
+  f.options.remaining = ['child'];
+  await assert.rejects(f.coordinator.delete('root'), error => error.code === 'identity-changed');
+  assert.equal(f.journal.operation('root').phase, 'cleanup');
+  assert.equal(f.events.includes('gone:root'), false);
+  assert.deepEqual(f.journal.data.deletedIds, []);
 });
 
 test('schedule blockers leave activity, storage, and journal unchanged', async () => {

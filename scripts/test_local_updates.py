@@ -3,6 +3,7 @@ import _winapi as api
 from contextlib import contextmanager
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -17,6 +18,17 @@ import local_updates as u
 import desktop_lifecycle as d
 
 COMPOSER = 'dsh-composer-enter-bindings'
+
+
+class WorkerTests(unittest.TestCase):
+    def test_only_shared_shell_job_without_kill_or_other_limits(self):
+        me = os.getpid()
+        shell = me + 1
+        self.assertTrue(d.shared_shell_job(0x1800, {me, shell}, shell))
+        for flags in (0, 0x2800, 0x3800, 0x1801):
+            self.assertFalse(d.shared_shell_job(flags, {me, shell}, shell))
+        for members in ({me}, {shell}, set()):
+            self.assertFalse(d.shared_shell_job(0x1800, members, shell))
 
 
 class BatchTests(unittest.TestCase):
@@ -51,10 +63,11 @@ class BatchTests(unittest.TestCase):
             dest.parent.mkdir(parents=True)
             shutil.copyfile(archive, dest)
             shutil.copytree(candidate, pub.next)
-            if candidate != src:
+            if candidate != src and src.exists():
                 u.snapshot(src)
                 shutil.copytree(src, pub.current)
             else:
+                # A fresh checkout can have a tested .next but no first binding yet.
                 pub.current.mkdir()
                 (pub.current / 'package.json').write_text(json.dumps(dict(name=name, version='0.0.0')))
             api.CreateJunction(str(pub.current), str(pub.link))

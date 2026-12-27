@@ -39,7 +39,7 @@ async function verify() {
   assert.deepEqual(info.supportedDsh, supportedDsh);
   assertDsh(info.dshVersion);
   for (const target of supportedDsh) assert.equal(evaluatePluginCompatibility(manifest, {}, target), undefined);
-  for (const target of ['0.3.0-rc.2', '0.3.0-rc.6', '0.3.0-rc.999', '0.3.0', '0.4.0']) {
+  for (const target of ['0.3.0-rc.5', '0.4.0-alpha.3', '0.4.0-rc.2', '0.4.0']) {
     assert.ok(evaluatePluginCompatibility(manifest, {}, target), `Unexpected admission: ${target}`);
   }
   const rows = profile.layers.flatMap(layer => layer.patches.flatMap(patch => patch.insert ?? []));
@@ -111,10 +111,21 @@ async function verify() {
       if (!workspace.sessionIds.includes(id)) await workspace.attachSession(id);
       assert.ok(workspace.sessionIds.includes(id));
       assert.deepEqual(await ctx.schedule.checkSessionDeletion([id]), []);
+      const stops = [], removed = [];
+      ctx.on('workspace/session-stop', async ({ sessionIds }) => {
+        stops.push([...sessionIds]);
+        if (sessionIds.includes(id)) await handle.dispose();
+      });
+      ctx.on('workspace/session-deleted', ({ sessionIds }) => { removed.push([...sessionIds]); });
+      const result = await ctx.typertGateway.invoke({ namespace: 'sessionDeletion', method: 'delete', args: { request: { sessionId: id } }, peer });
+      assert.equal(result.ok, true, JSON.stringify(result));
+      assert.deepEqual(stops, [[id]]);
+      assert.deepEqual(removed, [[id]]);
+      assert.equal(workspace.sessionIds.includes(id), false);
+      assert.equal(ctx.agents.get(id), undefined);
     } finally { await handle.dispose(); }
-    assert.equal(ctx.agents.get(id), undefined);
-    assert.ok(await ctx.sessionPersistence.stat(id));
-    console.log('PASS: all five providers mounted together, owner status ready, workspace and JSONL session visible, Schedule barrier clear, handle disposed.');
+    assert.equal(await ctx.sessionPersistence.stat(id), undefined);
+    console.log('PASS: all five providers mounted together, owner status ready, workspace and JSONL session visible, Schedule barrier clear, live owner released and fixture deletion announced.');
   } finally { await ctx.fiber.dispose(); }
 }
 

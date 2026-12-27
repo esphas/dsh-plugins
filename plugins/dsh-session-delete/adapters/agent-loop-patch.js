@@ -37,7 +37,7 @@ const stateAccessor = `  /** Read through the original loop context, never the c
     } catch (error: unknown) {
       // After handover the upstream preparation/rollback or live disposer owns
       // close. Before handover we must drain it ourselves, including on refusal.
-      if (!started) await data.close().catch(() => {})
+      if (!started) await closeWriter(this.runtime.ctx, data)
       throw error
     }
   }
@@ -55,21 +55,6 @@ function uniqueIndex(source, anchor, label) {
 function replaceOnce(source, before, after, label) {
   const at = uniqueIndex(source, before, label)
   return source.slice(0, at) + after + source.slice(at + before.length)
-}
-
-/** Keep the identity snapshot and wrapper tracking synchronous with factory dispatch. */
-function gatePublication(source, start, gate, options = '') {
-  const at = uniqueIndex(source, start, 'factory entry')
-  const label = '    const published = (async () => {'
-  const end = '    })()\n    this.ownership.trackWrapper(published)\n    return published'
-  const bodyStart = source.indexOf(label, at)
-  const bodyEnd = source.indexOf(end, at)
-  if (bodyStart < at || bodyEnd <= bodyStart) throw new Error(`AgentLoop patch refused: invalid ${start} publication`)
-  return source.slice(0, bodyStart)
-    + `    const published = ${gate}, async () => {`
-    + source.slice(bodyStart + label.length, bodyEnd)
-    + `    }${options})`
-    + source.slice(bodyEnd + '    })()'.length)
 }
 
 /**
@@ -111,13 +96,15 @@ export function patchAgentLoop(source) {
     "    ctx.effect(() => ctx.agents.setFactory(this.factory), 'agentLoop.setFactory()')\n    ctx.effect(() => this.sessionDeletionState().registerCapability('agentLoop', this), 'sessionDeletion.agentLoop()')",
     'factory readiness capability')
 
-  // rc.3's public create delegates to ctx.agents.create; gating both would
-  // reject every such invocation as a duplicate. No config startup path remains.
-  output = gatePublication(output, '  private async createAgent(',
-    'this.sessionDeletionState().runActivation(sessionId',
-    ", { parentId: meta?.origin === 'subagent' ? meta.parentSession : undefined }")
-  output = gatePublication(output, '  private async createFromData(', 'this.admitSessionData(data')
-  output = gatePublication(output, '  private resumeWith(', 'this.sessionDeletionState().runActivation(id')
+  // AgentRegistry now owns identity allocation. Gate the single factory start
+  // before writer acquisition; data handover already owns a writer on entry.
+  output = replaceOnce(output, '      const published = this.startAgent(ownerCtx, request)',
+    `      const start = () => this.startAgent(ownerCtx, request)
+      const meta = request.kind === 'create' ? request.meta : undefined
+      const published = request.kind === 'data'
+        ? this.admitSessionData(request.data, start)
+        : this.sessionDeletionState().runActivation(request.sessionId, start,
+          { parentId: meta?.origin === 'subagent' ? meta.parentSession : undefined })`, 'factory start')
 
   output = replaceOnce(output,
     '    let disposing: Promise<void> | undefined',

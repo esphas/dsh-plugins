@@ -314,7 +314,7 @@ window.__ModuleLoader__.load({
         const t = ctx.locale.bind(kind)
         const release = await ctx.remote.$mount(remote)
         ctx.effect(() => release)
-        ctx.inject(['remote.multiverse', 'slots', 'sidebarRight', 'sidebarRightTabs'], inner => {
+        ctx.inject(['remote:multiverse', 'slots', 'sidebarRight', 'sidebarRightTabs'], inner => {
           const api = inner.remote.multiverse, sidebar = inner.sidebarRight
           const subscribe = listener => sidebar.mounted.subscribe(listener)
           const mountedId = () => sidebar.mounted.getSnapshot()

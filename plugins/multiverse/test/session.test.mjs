@@ -65,6 +65,8 @@ test('preview rejects stale frames, caps concurrency and never consumes job outp
   const frame = () => request(root, { action: 'frame', runId: 'alive' })
   const pending = frame()
   assert.equal((await frame()).status, 'busy')
+  emit({ type: 'detached', job: { owner: root.id, id: 'active', attached: false } })
+  assert.equal((await request(root)).runs[0]?.job, 'active')
   emit({ type: 'settled', job: { owner: 'another', id: 'active' } })
   assert.equal((await request(root)).runs.length, 1)
   emit({ type: 'stopping', job: { owner: root.id, id: 'active' } })

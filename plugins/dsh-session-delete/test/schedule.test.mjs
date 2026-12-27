@@ -1,10 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { stripTypeScriptTypes } from 'node:module'
 import { runInNewContext } from 'node:vm'
 import { supportedDsh } from '../adapters/compatibility.js'
+import pin from '../adapters/upstream-hashes.json' with { type: 'json' }
 import { patchSchedule, patchRuntime, patchScheduleDomain, patchScheduleSourceError, SCHEDULE_VERSION } from '../adapters/schedule.mjs'
 
 // Run under the shipped Electron RUN_AS_NODE runtime for ASAR access, or point
@@ -14,6 +16,8 @@ const sourceRoot = process.env.DSH_SCHEDULE_SOURCE_ROOT
 if (!sourceRoot) throw new Error('Set DSH_SCHEDULE_SOURCE_ROOT or DSH_INSTALL_DIR for the audited source tests')
 const original = readFileSync(join(sourceRoot, 'index.ts'), 'utf8')
 const originalRuntime = readFileSync(join(sourceRoot, 'runtime.ts'), 'utf8')
+const storage = readFileSync(join(sourceRoot, 'storage.ts'), 'utf8').replace(/\r\n/g, '\n')
+assert.equal(createHash('sha256').update(storage).digest('hex'), pin.hashes['dsh-schedule/src/storage.ts'], 'Schedule storage source mismatch')
 const originalDomain = readFileSync(join(sourceRoot, 'domain.ts'), 'utf8')
 const originalSourceError = readFileSync(join(sourceRoot, 'source-error.ts'), 'utf8')
 const source = patchSchedule(original)
@@ -48,8 +52,11 @@ class SourceError extends Error {
 
 // Compile the actual transformed upstream methods, not a second implementation
 // of the FIFO or predicate. Only infrastructure/dependencies are substituted.
+const destinations = between(storage, 'export function legacyDirectoryOf(', '\nconst targetSchema').replaceAll('export function ', 'function ')
+const storedCreate = between(source, 'function storedCreate(', '\n/**')
 const serviceMethods = [
-  between(source, '  async checkSessionDeletion(', '\n  /** Read effective delivery limits'),
+  between(source, '  async checkSessionDeletion(', '\n  /**'),
+  between(source, '  async submit(', '\n  /** Read effective delivery limits'),
   between(source, '  async create(\n', '\n  /**\n   * Read one page'),
   between(source, '  async edit(\n', '\n  /**\n   * Dispatch one post-commit'),
   between(source, '  private async resolveTarget(', '\n  /** Check arming prerequisites'),
@@ -58,11 +65,10 @@ const serviceMethods = [
 ].join('\n')
 const guard = between(source, '/** Required shared deletion state;', '/** Configuration for the Host Schedule domain.')
 let uuid = 0
-const ServiceHarness = runInNewContext(stripTypeScriptTypes(`${guard}\nclass Harness {\n${serviceMethods}\n}\nHarness`), {
+const ServiceHarness = runInNewContext(stripTypeScriptTypes(`${guard}\n${destinations}\n${storedCreate}\nclass Harness {\n${serviceMethods}\n}\nHarness`), {
   randomUUID: () => String(++uuid),
   brandString: value => value,
   SourceError,
-  createSpec: value => value ?? {},
   ScheduleInputError: class extends Error {},
   SUBAGENT_SESSION_REFUSAL: 'subagent target',
   delegationDepthOf: agent => agent.depth ?? 0,
@@ -283,11 +289,11 @@ const runtimeMethods = [
   between(runtimeSource, '  private async resolveTarget(', '\n  /** Resolve the live Agent'),
   between(runtimeSource, '  private async reservedAgent(', '\n  /** Resolve through the embedding'),
   between(runtimeSource, '  private activate(', '\n  /** Create a reserved Session'),
-  between(runtimeSource, '  private async createAgent(', '\n  /** Attach a created Session'),
+  between(runtimeSource, '  private async createAgent(', '\n  /**\n   * Attach a Session to the Workspace'),
   between(runtimeSource, '  private async send(', '\n  /** Release each uncommitted'),
   between(runtimeSource, '  private async recoverOutstandingExecution(', '\n  /**\n   * Enqueue one reminder'),
 ].join('\n')
-const RuntimeHarness = runInNewContext(stripTypeScriptTypes(`${runtimeGuard}\n${sourceInput}\nclass Harness {\n${runtimeMethods}\n}\nHarness`), {
+const RuntimeHarness = runInNewContext(stripTypeScriptTypes(`${runtimeGuard}\n${destinations}\n${sourceInput}\nclass Harness {\n${runtimeMethods}\n}\nHarness`), {
   brandString: value => value,
   SourceError, Buffer,
   renderReminderFraming: record => record.title,
@@ -328,6 +334,30 @@ function deliveryService(rows) {
   runner.transact = work => host.serialize(work)
   return host
 }
+
+test('v3 workspace destinations protect the reserved Session, not the Workspace id', async () => {
+  const host = deliveryService([])
+  const runner = host.runtime
+  runner.requestDrive = () => {}
+  const workspace = { id: 'project', sessionIds: [] }
+  const registry = { archivedSessionIds: [], get: id => id === workspace.id ? workspace : undefined }
+  const lookup = name => name === 'workspaceRegistry' ? registry : name === 'sessionDeletionRuntime' ? host.state : undefined
+  host.ctx.get = runner.ctx.get = lookup
+  const row = await host.create({ title: 'workspace', prompt: 'later', timing: {},
+    target: { kind: 'new_once', create: { workspaceId: workspace.id } } })
+  const stored = host.records.get(row.id)
+  const { sessionId } = stored.target
+  assert.deepEqual(stored.target.create.destination, { kind: 'workspace', workspaceId: workspace.id })
+  assert.deepEqual(plain(await host.checkSessionDeletion([workspace.id])), [])
+  assert.deepEqual(plain(await host.checkSessionDeletion([sessionId])), [{ id: row.id, title: 'workspace' }])
+  host.state.blocked.add(sessionId)
+  await assert.rejects(runner.resolveTarget(stored), /deleting or deleted/)
+  assert.equal(runner.stats.activated, 0)
+  host.state.blocked.clear()
+  workspace.sessionIds.push(sessionId)
+  assert.equal((await runner.resolveTarget(stored)).sessionId, sessionId)
+  assert.equal(runner.stats.activated, 1)
+})
 
 test('submitted observations, manual runs and due timers respect the same deletion fence', async () => {
   const rows = [

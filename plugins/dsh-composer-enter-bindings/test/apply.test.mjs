@@ -191,4 +191,14 @@ documentListeners.get('keydown')(event)
 assert.equal(event.defaultPrevented, false)
 assert.equal(target.dispatched.length, 0)
 
+// Switching back restores the native keymap without a reload.
+await face.setEnterMode('send')
+assert.equal(fire().defaultPrevented, false)
+assert.equal(target.dispatched.length, 0)
+
+for (const dispose of effects.reverse()) dispose()
+assert.equal(disposed, true)
+assert.equal(modeListeners.size, 0)
+assert.equal(documentListeners.size, 0)
+
 console.log('apply: all assertions passed')

@@ -20,6 +20,7 @@ export async function fingerprints(base, worker) {
     }
   }
   for (const pkg of providers) await walk(`${pkg}/src`);
+  await add('dsh-workspace/src/index.ts', join(base, 'dsh-workspace/src/index.ts'));
   await add('worker.cjs', worker);
   return hashes;
 }

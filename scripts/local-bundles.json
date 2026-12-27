@@ -12,7 +12,6 @@
     "entries": { "multiverse": "." }
   },
   "dsh-composer-enter-bindings": {
-    "entries": { "composer-enter-bindings": "." },
-    "reviewedDsh": ["0.3.0-rc.5"]
+    "entries": { "composer-enter-bindings": "." }
   }
 }

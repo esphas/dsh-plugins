@@ -13,6 +13,9 @@ export default class SessionDeletionService extends TypertRemoteService {
     const ctx = this.ctx as any;
     const state = this.local;
     const runtime = ctx.sessionDeletionRuntime;
+    for (const method of ['stopDeletionSet', 'enqueueOperation', 'forgetDeletedSessions', 'announceDeletion']) {
+      if (typeof ctx.workspaceRegistry[method] !== 'function') throw new Error(`Missing Workspace deletion hook: ${method}`);
+    }
     ctx.typert.register(TYPERT);
     // Replacing the implementation does not replace the shipped schedule wire contract.
     if (!ctx.typert.getPackage('@deepseek-ai/dsh-schedule', 'host')) ctx.typert.register(scheduleReflection);

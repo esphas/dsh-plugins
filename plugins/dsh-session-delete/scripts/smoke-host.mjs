@@ -1,6 +1,6 @@
 import './installed-resolver.mjs';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, basename, resolve } from 'node:path';
 const { Context } = await import('@deepseek-ai/cordis');
@@ -18,7 +18,8 @@ for (const name of ['ScheduleInputError', 'ScheduleLogError', 'SourceError']) {
 }
 const { default: WorkspaceRegistry } = await import('@deepseek-ai/dsh-workspace');
 const { default: Host } = await import('../dist/host.js');
-const directory = await mkdtemp(join(tmpdir(), 'dsh-delete-host-smoke-'));
+const temp = await realpath(tmpdir());
+const directory = await mkdtemp(join(temp, 'dsh-delete-host-smoke-'));
 const root = new Context();
 const life = new AbortController();
 const owner = { id: 'fixture-owner', ctx: root, principal: { kind: 'owner' }, signal: life.signal, interactions: 'none', async dispose() { life.abort(); } };
@@ -48,6 +49,12 @@ try {
   if (!workspace.sessionIds.includes(id)) await workspace.attachSession(id);
   await root.workspaceRegistry.pinSession(id);
   assert.ok(workspace.sessionIds.includes(id));
+  const stops = [], removed = [];
+  root.on('workspace/session-stop', ({ sessionIds }) => { stops.push([...sessionIds]); });
+  root.on('workspace/session-deleted', ({ sessionIds }) => { removed.push([...sessionIds]); });
+  assert.equal(root.sessionPersistence.capabilities().delete, false);
+  await assert.rejects(root.sessionPersistence.reserveDeletion(id), /Native deletion disabled/);
+  await assert.rejects(root.workspaceRegistry.deleteSession(id), { name: 'WorkspaceSessionDeleteUnsupportedError' });
   await root.plugin(Schedule);
   await root.plugin(Host);
   assert.ok(root.typert.getPackage('dsh-session-delete'));
@@ -101,6 +108,7 @@ try {
   assert.ok((await invoke('dismiss', { request: { sessionId: id, operationId: rejected.jobs[0].operationId } })).ok);
   assert.deepEqual((await invoke('status', {})).jobs, []);
   await root.schedule.edit({ id: task.id, action: 'delete' });
+  assert.deepEqual(stops, []);
   const result = await invoke('enqueue', { request: { sessionId: id } });
   assert.equal(result.ok, true); assert.equal(result.sessionId, id); assert.ok(result.operationId);
   assert.equal(result.deletedIds, undefined);
@@ -109,6 +117,9 @@ try {
   assert.equal(await root.sessionPersistence.stat(id), undefined);
   assert.equal(workspace.sessionIds.includes(id), false);
   assert.equal(root.workspaceRegistry.pinnedSessionIds.includes(id), false);
+  assert.deepEqual(stops, [[id]]);
+  assert.deepEqual(removed, [[id]]);
+  await assert.rejects(root.workspaceRegistry.pinSession(id), { name: 'WorkspaceUnknownSessionError' });
   assert.deepEqual(await invoke('delete', { request: { sessionId: id } }), { ok: true, deletedIds: [id], revision: updated.revision });
   const disk = JSON.parse(await readFile(join(directory, 'journal', 'journal.json'), 'utf8'));
   assert.ok(disk.deletedIds.includes(id)); assert.deepEqual(disk.operations, []);
@@ -155,6 +166,6 @@ try {
   life.abort();
   await root.fiber.dispose();
   const target = resolve(directory);
-  assert.ok(basename(target).startsWith('dsh-delete-host-smoke-') && target.startsWith(resolve(tmpdir())));
+  assert.ok(basename(target).startsWith('dsh-delete-host-smoke-') && resolve(target, '..') === temp);
   await rm(target, { recursive: true, force: true });
 }

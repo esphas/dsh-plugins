@@ -1,6 +1,9 @@
 {
   "name": "dsh-composer-enter-bindings",
-  "version": "0.1.0",
+  "version": "0.1.1",
+  "engines": {
+    "dsh": "0.3.0-rc.5 || 0.4.0-rc.1"
+  },
   "private": true,
   "type": "module",
   "description": "Configurable Enter, Ctrl/Cmd+Enter, and Shift+Enter mappings for the DeepSeek Harness composer.",

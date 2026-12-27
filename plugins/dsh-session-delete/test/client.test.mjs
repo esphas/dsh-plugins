@@ -317,7 +317,8 @@ test('standalone bundle mirrors tested state models, status descriptors, and loc
   // The namespace is self-provided by $mount; static injection would deadlock.
   // Real Cordis/Gateway registration is exercised separately by smoke-client.
   assert.equal(face.inject.includes('remote.sessionDeletion'), false)
-  assert.ok(client.includes("ctx.inject(['remote.sessionDeletion'], inner =>"))
+  assert.equal(face.inject.includes('remote:sessionDeletion'), false)
+  assert.ok(client.includes("ctx.inject(['remote:sessionDeletion'], inner =>"))
   assert.ok(client.includes('value: inner.remote.sessionDeletion'))
   assert.ok(client.includes('scopedRemote().enqueue('))
   assert.ok(client.includes('scopedRemote().dismiss('))

@@ -134,7 +134,7 @@ const maintenance = String.raw`
         if (this.migrationPreparations.get(id) === migration) this.migrationPreparations.delete(id)
       }
       this.coldLogMemo.delete(id)
-      // rc.3 caches both positive and negative per-generation listing results.
+      // The backend caches both positive and negative per-generation listing results.
       for (const [path, listed] of this.listedHeaders) {
         if (listed.metadata?.header.id === id || dirname(path) === directory) this.listedHeaders.delete(path)
       }
@@ -256,6 +256,24 @@ const maintenance = String.raw`
 
 /** Transform only audited anchors; every mismatch fails closed rather than silently losing a gate. */
 export function patchPersistence(source) {
+  // The native reservation removes a whole directory and does not participate
+  // in our schedule fence, generation checks or recovery journal. Refuse both
+  // workspaceRegistry.deleteSession and direct reservations before taking locks.
+  const start = source.indexOf('  /**\n   * Report the optional operations this backend supports.')
+  const end = source.indexOf('  /**\n   * Remove one deletion residue directory.', start)
+  if (start < 0 || end <= start || !source.slice(start, end).includes('async reserveDeletion(')) {
+    throw new Error('JSONL source drift at native deletion contract')
+  }
+  source = source.slice(0, start) + `  capabilities(): SessionPersistenceCapabilities {
+    return { delete: false }
+  }
+
+  async reserveDeletion(_id: SessionId, options?: SessionPersistenceReserveDeletionOptions): Promise<SessionDeletionReservation> {
+    options?.signal?.throwIfAborted()
+    throw new Error('Native deletion disabled: use the session deletion queue')
+  }
+
+` + source.slice(end)
   source = replaceOnce(source,
     "import { dirname, join, resolve } from 'node:path'",
     "import { dirname, isAbsolute, join, resolve } from 'node:path'\nimport { assertSafeSessionDirectory, findSessionDeletionDirectories, inspectDeletionInventory, inspectSessionArtifacts, prepareSessionFileDeletion } from 'dsh-session-delete/storage-maintenance'",
@@ -279,7 +297,7 @@ export function patchPersistence(source) {
   source = replaceOnce(source,
     '  async create(header: SessionHeader, options?: SessionPersistenceCreateOptions): Promise<SessionHandle> {',
     `  async create(header: SessionHeader, options?: SessionPersistenceCreateOptions): Promise<SessionHandle> {
-    // In rc.3 a fork can store its seed before AgentLoop.createFromData().
+    // A fork can store its seed before agents.createFromData().
     // Only an owned child participates in the parent's admission/drain fence.
     options?.signal?.throwIfAborted()
     const snapshot = materializeCreateHeader(header)
@@ -291,8 +309,8 @@ export function patchPersistence(source) {
   private async createForDeletionGate(snapshot: SessionHeader, options?: SessionPersistenceCreateOptions): Promise<SessionHandle> {`,
     'create entry')
   source = replaceOnce(source,
-    '    const snapshot = materializeCreateHeader(header)\n    const seed = options?.parentSource?.events',
-    '    const seed = options?.parentSource?.events',
+    '    const snapshot = materializeCreateHeader(header)\n    const source = options?.parentSource',
+    '    const source = options?.parentSource',
     'snapshot before asynchronous admission')
   source = replaceOnce(source,
     '    this.tracker.registerCreated(snapshot, inheritedEventCount)',

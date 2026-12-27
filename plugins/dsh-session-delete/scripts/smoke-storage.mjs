@@ -1,6 +1,6 @@
 import './installed-resolver.mjs';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, readdir, readFile, writeFile, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, basename, dirname, resolve } from 'node:path';
 import { DeletionRuntime } from '../runtime.js';
@@ -10,7 +10,8 @@ const { default: SessionStore } = await import('@deepseek-ai/dsh-session-store')
 const { SessionAlreadyOwnedError } = await import('@deepseek-ai/dsh-session-persistence');
 const persistencePlugin = await import('../dist/persistence.js');
 const { SessionWriteLease } = await import('../dist/lease.js');
-const directory = await mkdtemp(join(tmpdir(), 'dsh-delete-storage-smoke-'));
+const temp = await realpath(tmpdir());
+const directory = await mkdtemp(join(temp, 'dsh-delete-storage-smoke-'));
 const roots = [];
 try {
   assert.equal(SESSION_FORMAT_VERSION, 4);
@@ -95,6 +96,6 @@ try {
 } finally {
   for (const root of roots.reverse()) await root.fiber.dispose();
   const target = resolve(directory);
-  assert.ok(basename(target).startsWith('dsh-delete-storage-smoke-') && dirname(target) === resolve(tmpdir()));
+  assert.ok(basename(target).startsWith('dsh-delete-storage-smoke-') && dirname(target) === temp);
   await rm(target, { recursive: true, force: true });
 }

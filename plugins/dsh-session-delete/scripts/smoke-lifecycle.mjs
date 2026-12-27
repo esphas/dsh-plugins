@@ -100,7 +100,7 @@ try {
   const forkData = await bounded('fork data', source.fork(forkId, {
     at: SessionSeq(inherited - 1), meta: { parentSession: rootId },
   }));
-  const forkHandle = await bounded('publish fork', root.agents.createFromData(forkData, { mode: 'create' }));
+  const forkHandle = await bounded('publish fork', root.agents.createFromData(forkData));
   handles.push(forkHandle);
   assert.equal(runtime.handles.get(forkId)?.agent, forkHandle.agent);
   assert.equal(forkHandle.agent.session.inheritedEventCount, inherited);
@@ -137,9 +137,10 @@ try {
     subagents: root.subagents,
     schedule: { async checkSessionDeletion(ids, onClear) { assert.ok(ids.includes(rootId)); onClear?.(); return []; } },
     workspaces: {
-      list() { return [{ async detachSession(id) { cleanups.push(['detach', id]); } }]; },
-      async unpinSession(id) { cleanups.push(['unpin', id]); },
-      async unarchiveSession(id) { cleanups.push(['unarchive', id]); },
+      async stopDeletionSet(id, ids) { assert.equal(id, rootId); assert.deepEqual(ids, deletedIds); },
+      enqueueOperation: action => action(),
+      async forgetDeletedSessions(ids) { return { gone: ids, remaining: [] }; },
+      announceDeletion(ids) { cleanups.push(...ids); },
     },
     publish(value) { notices.push(value); }, logger: console,
   });
@@ -183,7 +184,7 @@ try {
   assert.deepEqual(journal.data.operations, []);
   assert.deepEqual(new Set(journal.data.deletedIds), new Set(deletedIds));
   assert.equal(notices.length, 1);
-  assert.equal(cleanups.length, deletedIds.length * 3);
+  assert.deepEqual(cleanups, deletedIds);
   for (const session of oldSessions) {
     assert.throws(() => session.append('working-directory/change', { cwd: directory }), /cannot append outside a SessionStore/);
     await assert.rejects(root.agents.create({ sessionId: session.id, meta: { cwd: directory } }), error => error.code === 'deleted');

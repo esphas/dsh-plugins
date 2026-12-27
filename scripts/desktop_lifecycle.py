@@ -3,10 +3,11 @@ import _winapi as api
 import contextlib
 import ctypes as ct
 from ctypes import wintypes as win
+import os
 from pathlib import Path
 import subprocess
 
-from publish_session_delete import EXE, KERNEL as k, process_tree, require
+from publish_session_delete import EXE, KERNEL as k, in_job, process_tree, require
 
 SYNCHRONIZE = 0x100000
 QUERY_LIMITED = 0x1000
@@ -45,6 +46,42 @@ def require_closed():
     tree = process_tree()
     busy = desktop_ids(tree) | {pid for pid, (_, name) in tree.items() if name.casefold() == 'multiverse.exe'}
     require(not busy, f'Desktop or Multiverse still active: {describe(tree, busy)}')
+
+
+def shared_shell_job(flags, members, shell_pid):
+    # Only BREAKAWAY_OK | SILENT_BREAKAWAY_OK. Reject KILL_ON_JOB_CLOSE,
+    # additional limits and any job not shared with the Windows shell.
+    return flags == 0x1800 and os.getpid() in members and shell_pid in members
+
+
+def independent_worker():
+    if not in_job():
+        return True
+    # On some Windows desktops even a detached breakaway child stays in a
+    # session-wide job. NULL queries the innermost job, not an ancestor.
+    limits = ct.create_string_buffer(144)  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION (Win64)
+    ids = (ct.c_size_t * 8192)()  # two DWORD counts followed by ULONG_PTR[]
+    if not k.QueryInformationJobObject(None, 9, limits, ct.sizeof(limits), None):
+        return False
+    if not k.QueryInformationJobObject(None, 3, ids, ct.sizeof(ids), None):
+        return False
+    flags = win.DWORD.from_buffer(limits, 16).value
+    count = win.DWORD.from_buffer(ids, 4).value
+    offset = 8 // ct.sizeof(ct.c_size_t)
+    members = set(ids[offset:offset + count])
+    shell = Path(os.environ['SystemRoot']) / 'System32/ShellHost.exe'
+    for pid, (_, name) in process_tree().items():
+        if name.lower() != 'shellhost.exe' or not shared_shell_job(flags, members, pid):
+            continue
+        handle = api.OpenProcess(QUERY_LIMITED, False, pid)
+        try:
+            buf = ct.create_unicode_buffer(32768)
+            length = win.DWORD(len(buf))
+            if k.QueryFullProcessImageNameW(win.HANDLE(handle), 0, buf, ct.byref(length)) and Path(buf.value) == shell:
+                return True
+        finally:
+            api.CloseHandle(handle)
+    return False
 
 
 def identify(handle):

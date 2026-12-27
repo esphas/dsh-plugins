@@ -11,7 +11,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import desktop_lifecycle as desktop
-from publish_session_delete import (BUNDLES, EXE, ROOT, Publisher, atomic_record, digest, in_job,
+from publish_session_delete import (BUNDLES, EXE, ROOT, Publisher, atomic_record, digest,
                                     launch, physical, registered_bundles, release_version, require, snapshot, utc)
 
 ALLOWED = tuple(BUNDLES)
@@ -287,7 +287,7 @@ class Queue:
             raise
 
     def worker(self, request):
-        require(not in_job(), 'Worker is not independent')
+        require(desktop.independent_worker(), 'Worker is not independent')
         with self.lock(), desktop.ExitWatch() as watch:
             data = self.load(request['id'])
             require(data['plan'] == request['plan'] and data['state'] in STAGED, 'Batch changed')

@@ -24,15 +24,18 @@ Object.assign(process.env, { DSH_HOME: home, DSH_PROFILE: 'fixture', DSH_PROFILE
 async function verify() {
   const { loadProfileDirectory, createRuntimeResolution, PluginPackages, getDshRuntimeVersion, evaluatePluginCompatibility } = installed('@deepseek-ai/dsh-app-boot')
   const { Context } = installed('@deepseek-ai/cordis')
-  const approved = ['0.3.0-rc.5']
+  const approved = ['0.4.0-rc.1']
   const current = getDshRuntimeVersion()
   assert.ok(approved.includes(current), `Unaudited DSH runtime ${current}`)
   assert.equal(manifest.engines.dsh, approved.map(v => '=' + v).join(' || '))
-  assert.equal(manifest.peerDependencies['@deepseek-ai/dsh-tools'], manifest.engines.dsh)
-  assert.equal(manifest.peerDependenciesMeta['@deepseek-ai/dsh-tools'].optional, true)
-  assert.equal(installed('@deepseek-ai/dsh-tools/package.json').version, current, 'Mixed DSH tools and runtime')
+  for (const pkg of ['@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-typert-protocol', '@deepseek-ai/cordis']) {
+    const version = installed(`${pkg}/package.json`).version
+    assert.equal(manifest.peerDependenciesMeta[pkg].optional, true)
+    assert.equal(manifest.peerDependencies[pkg], pkg === '@deepseek-ai/cordis' ? version : `=${current}`)
+    if (pkg !== '@deepseek-ai/cordis') assert.equal(version, current, `Mixed ${pkg} and runtime`)
+  }
   for (const v of approved) assert.equal(evaluatePluginCompatibility(manifest, {}, v), undefined)
-  for (const v of ['0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.6', '0.3.0', '0.4.0']) {
+  for (const v of ['0.3.0-rc.5', '0.3.0', '0.4.0-alpha.3', '0.4.0-rc.2', '0.4.0']) {
     assert.ok(evaluatePluginCompatibility(manifest, {}, v), `Unexpected admission: ${v}`)
   }
   const profile = loadProfileDirectory('dsh', dir, anchor, { userLayer: false })
@@ -161,14 +164,14 @@ async function verify() {
       const collected = await call('job_output', { job_id: id, wait: true, timeout_ms: 15000 })
       assert.match(JSON.stringify(collected.content), /background=Multiverse-/)
       console.log('PASS: DSH background submission and job_output')
-      const long = await run(`$child = Start-Process "$PSHOME\\pwsh.exe" -ArgumentList '-NoProfile','-Command','Start-Sleep 30' -NoNewWindow -PassThru; Write-Output "shell-pid=$PID child-pid=$($child.Id)"; Start-Sleep 30`, { run_in_background: true })
+      const long = await run(`$child = Start-Process "$PSHOME\\pwsh.exe" -ArgumentList '-NoProfile','-Command','Start-Sleep 30' -NoNewWindow -PassThru; Write-Output "shell-pid=$PID child-pid=$($child.Id)"; Start-Sleep 30`, { run_in_background: true, timeoutMs: 20000 })
       const longId = /started background job (\S+)/.exec(long.value)?.[1]
       assert.ok(longId, JSON.stringify(long))
       const active = (await control()).runs.find(r => r.job === longId)
       assert.ok(active?.preview)
       assert.equal(active.label, 'Test private desktop integration')
       assert.equal((await control({ action: 'frame', runId: active.id }, 'multiverse-other')).status, 'ended')
-      const progress = await call('job_output', { job_id: longId, wait: true, timeout_ms: 2500 })
+      const progress = await call('job_output', { job_id: longId, wait: true, timeout_ms: 8000 })
       const pid = Number(/shell-pid=(\d+)/.exec(JSON.stringify(progress.content))?.[1])
       const childPid = Number(/child-pid=(\d+)/.exec(JSON.stringify(progress.content))?.[1])
       const stopped = await call('job_kill', { job_id: longId, reason: 'multiverse cancellation fixture' })

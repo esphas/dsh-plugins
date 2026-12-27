@@ -37,9 +37,17 @@ class JsonlSessionPersistence {
   async readFirstLine(path) { return (await readFile(path, 'utf8')).split('\\n')[0] }
   async readFirstZstdLine(path) { throw new Error('compression decoder stub must not be called by raw tests') }
   // --- SessionPersistence service API ---
+  /**
+   * Report the optional operations this backend supports.
+   */
+  capabilities() { return { delete: true } }
+  async reserveDeletion() { throw new Error('unguarded') }
+  /**
+   * Remove one deletion residue directory.
+   */
   async create(header: SessionHeader, options?: SessionPersistenceCreateOptions): Promise<SessionHandle> {
     const snapshot = materializeCreateHeader(header)
-    const seed = options?.parentSource?.events
+    const source = options?.parentSource
     const inheritedEventCount = 0
     await this.beforeCreate?.()
     this.tracker.registerCreated(snapshot, inheritedEventCount)
@@ -151,7 +159,8 @@ test('patches and parses the staged original JSONL source', async t => {
   assert.match(parsed, /SessionWriteLease.acquire\(directory, id\)/)
   assert.match(parsed, /this\.listCheckedGenerations\(\)/)
   assert.match(parsed, /this\.listedHeaders\.delete\(path\)/)
-  assert.match(parsed, /const seed = options\?\.parentSource\?\.events/)
+  assert.match(parsed, /const source = options\?\.parentSource/)
+  assert.match(parsed, /this\.forkPrefix\(forkSource\.sessionId, forkSource\.endSeq/)
   assert.equal((parsed.match(/materializeCreateHeader\(header\)/g) ?? []).length, 1)
   const start = patched.indexOf('  private async acquireDeletionOwned(')
   const end = patched.indexOf('  private deletionRuntime()', start)
@@ -262,7 +271,7 @@ test('source adapter fails closed on missing/duplicated audited anchors', () => 
   assert.match(result, /export const inject = \['sessionDeletionRuntime'\]/)
   assert.match(result, /runPersistence\(snapshot\.id/)
   assert.match(result, /snapshot\.origin === 'subagent' \? snapshot\.parentSession : undefined/)
-  assert.throws(() => patchPersistence(source.replace('options?.parentSource?.events', '[]')), /source drift/)
+  assert.throws(() => patchPersistence(source.replace('options?.parentSource', '[]')), /source drift/)
   assert.match(result, /if \(access === 'write'\).*runPersistence/)
   assert.throws(() => patchPersistence(result), /source drift/)
 })

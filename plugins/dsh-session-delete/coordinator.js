@@ -258,6 +258,9 @@ export class DeletionCoordinator {
         if (rootAgent) await this.subagents.drainDescendants([rootAgent]);
         await this.runtime.drainActivations(operation.ids);
         await this.runtime.drainPersistence(operation.ids);
+        // Ask Workspace owners to release their jobs and handles before we
+        // dispose any remaining Agent handles. Never expose the journal array.
+        await this.workspaces.stopDeletionSet(rootId, [rootId, ...operation.ids.filter(id => id !== rootId)]);
         const childFirst = operation.ids.filter(id => id !== rootId).concat(rootId);
         await this.runtime.closeHandles(childFirst, this.agents, this.sessions);
         await this.runtime.drainPersistence(operation.ids);
@@ -280,15 +283,17 @@ export class DeletionCoordinator {
           this.onPhase?.(rootId, operation.phase);
         }
       }
-      for (const id of operation.ids) {
-        for (const workspace of this.workspaces.list()) await workspace.detachSession(id);
-        await this.workspaces.unpinSession(id);
-        await this.workspaces.unarchiveSession(id);
-      }
+      // Reuse the pinned registry transaction: public detach/unpin alone
+      // would leave a stale header indexed and let a deleted id be re-pinned.
+      const { gone, remaining } = await this.workspaces.enqueueOperation(() =>
+        this.workspaces.forgetDeletedSessions(operation.ids));
+      const confirmed = new Set(gone);
+      if (remaining.length || confirmed.size !== operation.ids.length || operation.ids.some(id => !confirmed.has(id))) throw changed();
       const revision = await this.journal.finish(rootId, operation.ids);
       task.committed = true;
       this.runtime.markDeleted(operation.ids);
       this.runtime.unblock(rootId);
+      this.workspaces.announceDeletion(gone);
       this.publish?.({ type: 'deleted', deletedIds: operation.ids, revision });
       for (const id of operation.ids) {
         try { await this.cleanupCache?.(id); }

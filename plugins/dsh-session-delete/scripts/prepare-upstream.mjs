@@ -35,5 +35,8 @@ for (const name of packages) {
   }
 }
 await mkdir(join(here, '.build', 'original', 'cordis'), { recursive: true });
+const workspace = join(here, '.build', 'original', 'dsh-workspace', 'src');
+await mkdir(workspace, { recursive: true });
+await writeFile(join(workspace, 'index.ts'), await readFile(resolve(anchor, '..', 'dsh-workspace/src/index.ts')));
 await writeFile(join(here, '.build', 'original', 'cordis', 'fiber.ts'), await readFile(resolve(anchor, '..', 'cordis', 'src', 'fiber.ts')));
 console.log(`Prepared pinned sources under ${join(here, '.build', 'original')}`);

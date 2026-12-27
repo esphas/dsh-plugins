@@ -5,7 +5,7 @@ contain code from DeepSeek Harness (see dist/build-info.json for the release).
 Build-time adaptations add deletion
 admission, lifecycle ownership, schedule preflight, and storage maintenance while
 retaining the original implementations. The build also inlines the audited public
-Cordis FiberState const-enum values (Cordis 4.2.1).
+Cordis FiberState const-enum values (Cordis 4.3.0).
 
 Upstream: https://github.com/deepseek-ai/deepseek-harness
 Upstream package license:

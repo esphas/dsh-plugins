@@ -19,7 +19,8 @@ function run(command, timeout = 15000, cwd) {
 }
 
 function fixture(t) {
-  const parent = realpathSync(tmpdir())
+  // PowerShell expands Windows 8.3 aliases in $PWD (e.g. a short TEMP path).
+  const parent = realpathSync.native(tmpdir())
   const path = mkdtempSync(join(parent, "multiverse-引号 ' "))
   t.after(() => {
     assert.equal(dirname(realpathSync(path)), parent)

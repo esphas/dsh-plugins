@@ -3,7 +3,7 @@
 import './installed-resolver.mjs';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { mkdtemp, rm, readFile, readdir } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname, basename } from 'node:path';
 const { Context } = await import('@deepseek-ai/cordis');
@@ -37,7 +37,9 @@ vm.runInNewContext(await readFile(new URL('../client.js', import.meta.url), 'utf
   AbortController, AbortSignal, setTimeout, clearTimeout, console,
 }, { filename: 'session-delete-client-under-test.js' });
 assert.ok(plugin?.apply);
-const directory = await mkdtemp(join(tmpdir(), 'dsh-delete-client-smoke-'));
+// Windows may expose an 8.3 TEMP alias; the journal requires a canonical root.
+const tempRoot = await realpath(tmpdir());
+const directory = await mkdtemp(join(tempRoot, 'dsh-delete-client-smoke-'));
 const host = new Context();
 const clients = [];
 const life = new AbortController();
@@ -50,7 +52,11 @@ try {
   host.provide('agentLoop', {});
   host.provide('agents', { get() {}, list() { return []; } });
   host.provide('subagents', { async drainDescendants() { throw new Error('No Agents in read-only smoke'); } });
-  host.provide('workspaceRegistry', { list() { return []; }, async unpinSession() { throw new Error('No writes'); }, async unarchiveSession() { throw new Error('No writes'); } });
+  const noWrites = () => { throw new Error('No writes'); };
+  host.provide('workspaceRegistry', {
+    list: () => [], unpinSession: noWrites, unarchiveSession: noWrites,
+    stopDeletionSet: noWrites, enqueueOperation: noWrites, forgetDeletedSessions: noWrites, announceDeletion: noWrites,
+  });
   await host.plugin(SessionStore);
   await host.plugin(SessionData);
   await host.plugin(Registry);
@@ -115,6 +121,7 @@ try {
     assert.ok(model && menu);
     try { await observe(model, state => state.ready, `status enables ${interactions} client`); }
     catch (error) { console.error('Client readiness diagnostic:', interactions, model.getSnapshot(), calls, diagnostics); throw error; }
+    assert.equal(menu.id, 'session.delete');
     assert.equal(menu.target, 'session'); assert.equal(menu.order, 601);
     function checkMenu(label) {
       const actions = menu.resolve({ sessionId: 'readonly-fixture', displayTitle: 'Fixture' });
@@ -123,8 +130,14 @@ try {
       assert.equal(action.label, label); assert.equal(action.disabled, false);
       assert.equal(action.afterContent, true); assert.ok(!action.separatorBefore);
       assert.equal(action.icon.key, 'workspace.delete'); assert.equal(action.danger, true);
+      return action;
     }
-    checkMenu('delete');
+    const action = checkMenu('delete');
+    assert.equal(menu.resolve({ sessionId: 'missing' }).length, 0);
+    action.run();
+    assert.equal(model.getSnapshot().dialog.sessionId, 'readonly-fixture');
+    assert.equal(model.getSnapshot().dialog.displayTitle, 'Fixture');
+    assert.equal(model.cancel(), true);
     assert.ok(model.getSnapshot().jobRevision >= 0);
     assert.equal(model.getSnapshot().jobs.size, 0);
     assert.deepEqual([...slots], ['shell.overlay']);
@@ -144,6 +157,8 @@ try {
     assert.ok(slots.has('sidebar.session.row.trailing') && slots.has('sidebar.session.row.hover'));
     const [pending] = menu.resolve({ sessionId: 'readonly-fixture' });
     assert.equal(pending.label, 'checking'); assert.equal(pending.disabled, true);
+    action.run(); // Even a stale menu callback cannot reopen an admitted target.
+    assert.equal(model.getSnapshot().dialog, null);
     await model.frame({ ...frame, jobs: [], jobRevision: frame.jobRevision + 1 });
     assert.deepEqual([...slots], ['shell.overlay']);
     checkMenu('delete');
@@ -161,6 +176,6 @@ try {
   for (const client of clients.reverse()) await bounded(client.fiber.dispose(), 'Client cleanup');
   await bounded(host.fiber.dispose(), 'Host cleanup');
   const target = resolve(directory);
-  assert.equal(dirname(target), resolve(tmpdir())); assert.ok(basename(target).startsWith('dsh-delete-client-smoke-'));
+  assert.equal(dirname(target), tempRoot); assert.ok(basename(target).startsWith('dsh-delete-client-smoke-'));
   await rm(target, { recursive: true, force: true });
 }

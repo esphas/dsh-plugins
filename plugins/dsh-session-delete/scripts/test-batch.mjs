@@ -69,7 +69,8 @@ function fixture() {
     return blockers;
   } };
   const sessions = { get: id => live.get(id), list: () => [...live.values()] };
-  const workspaces = { list: () => [], async unpinSession() {}, async unarchiveSession() {} };
+  const workspaces = { async stopDeletionSet() {}, enqueueOperation: action => action(),
+    async forgetDeletedSessions(ids) { return { gone: ids, remaining: [] }; }, announceDeletion() {} };
   const coordinator = new DeletionCoordinator({ runtime, journal, persistence, agents, sessions,
     schedule, workspaces, subagents: { async drainDescendants() {} } });
   coordinator.onPhase = (id, phase) => {

@@ -33,8 +33,8 @@ window.__ModuleLoader__.load({
       descNewline: 'Enter adds a line · Ctrl/Cmd+Enter sends · Shift+Enter uses the other delivery when available',
       send: 'Send',
       newline: 'New line',
-      busyNote: 'The Send behavior while busy row above still chooses Queue or Steer.',
-      shortcutNote: 'Shortcut reference labels stay standard. The Send behavior while busy row above still chooses Queue or Steer.',
+      busyNote: '“Send behavior while busy” still determines whether to Queue or Steer.',
+      shortcutNote: 'Shortcut reference labels stay standard. “Send behavior while busy” still determines whether to Queue or Steer.',
       saveFailed: 'Could not save this preference. The previous mapping is still active.',
     }
     const ZH = {
@@ -43,8 +43,8 @@ window.__ModuleLoader__.load({
       descNewline: 'Enter 换行 · Ctrl/Cmd+Enter 发送 · 可用时 Shift+Enter 以另一方式发送',
       send: '发送',
       newline: '换行',
-      busyNote: '上方「繁忙时的发送行为」仍决定忙碌时排队或插话。',
-      shortcutNote: '快捷键参考仍显示标准键位；上方「繁忙时的发送行为」仍决定忙碌时排队或插话。',
+      busyNote: '「繁忙时的发送行为」仍决定忙碌时排队或插话。',
+      shortcutNote: '快捷键参考仍显示标准键位；「繁忙时的发送行为」仍决定忙碌时排队或插话。',
       saveFailed: '设置未能保存，仍使用之前的键位。',
     }
 

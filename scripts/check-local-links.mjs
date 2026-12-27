@@ -64,6 +64,12 @@ try {
       const mod = await import(pathToFileURL(entry).href)
       plugins.set(name, mod.default ?? mod)
     }
+    const composer = plugins.get('dsh-composer-enter-bindings')
+    if (composer) {
+      assert.equal(composer.Config({}).enterMode.get(), 'send')
+      assert.equal(composer.Config({ enterMode: 'newline' }).enterMode.get(), 'newline')
+      await ctx.plugin(composer)
+    }
     if (plugins.has('dsh-session-delete') && plugins.has('multiverse')) await combined(ctx, plugins)
     console.log(`PASS: DSH ${version}, ${entries.size} linked entries: ${bundles.join(', ')}`)
   } finally { await ctx.fiber.dispose() }
@@ -105,6 +111,7 @@ async function combined(ctx, plugins) {
   const handle = await ctx.agents.create({ sessionId: id, meta: { cwd }, agentOptions: { provider: 'fixture', model: 'no-network' } })
   try {
     const { agent } = handle
+    assert.equal(ctx.agents.get(id), agent)
     const args = { description: 'Check private desktop on replacement AgentLoop', command: 'Write-Output $env:MULTIVERSE_DESKTOP', timeoutMs: 10000 }
     const { results } = await ctx.tools.execute({ agent, signal: AbortSignal.timeout(20000), toolStep: ToolStep.capture(ctx.tools, agent),
       calls: [{ type: 'tool-call', id: 'test-local-batch', name: 'desktop_exec', arguments: JSON.stringify(args) }] })
@@ -113,10 +120,12 @@ async function combined(ctx, plugins) {
     agent.session.append('working-directory/change', { cwd })
     await ctx.sessionPersistence.flush()
     const workspace = await ctx.workspaceRegistry.create(cwd)
+    assert.equal(ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId), cwd)
     if (!workspace.sessionIds.includes(id)) await workspace.attachSession(id)
     assert.ok(workspace.sessionIds.includes(id))
     assert.ok(await ctx.sessionPersistence.stat(id))
     assert.deepEqual(await ctx.schedule.checkSessionDeletion([id]), [])
   } finally { await handle.dispose() }
+  assert.equal(ctx.agents.get(id), undefined)
   console.log('PASS: sessionDeletion ready, desktop_exec on replacement AgentLoop, workspace and schedule verified')
 }

@@ -87,7 +87,7 @@ function createFixture(state = new RuntimeContractDouble()) {
   }`
   const js = stripTypeScriptTypes(fixtureTs, { mode: 'transform' })
   const factory = new Function('ReactLoopAgent', 'SessionPreparation',
-    'assertAgentOptions', 'throwCollectedFailures', 'raceAbort', 'raceAbortCall',
+    'assertAgentOptions', 'throwCollectedFailures', 'raceAbort', 'closeWriter',
     'INACTIVE_STATES', `${js}; return Fixture;`)
   const events = []
   // Share the log so ordering checks include actual teardown and state accounting.
@@ -176,22 +176,20 @@ function createFixture(state = new RuntimeContractDouble()) {
   const Preparation = { create(session) { return { session, [Symbol.dispose]() { events.push('preparation-disposed') } } } }
   const collectErrors = (errors, message) => { if (errors.length) throw new AggregateError(errors, message) }
   const Fixture = factory(Machine, Preparation, () => {}, collectErrors,
-    async operation => operation, async operation => operation(), new Set(['disposed']))
+    async operation => operation, async (_, data) => data.close(), new Set(['disposed']))
   const fixture = new Fixture(state, loopCtx, ownerCtx, ownership, events)
   ownerCtx.agents = {
-    create: options => fixture.factory.createAgent(ownerCtx, options),
-    resume: options => fixture.factory.resume(ownerCtx, options),
-    createFromData: (data, options) => fixture.factory.createFromData(ownerCtx, data, options),
+    create: async options => fixture.factory.start(ownerCtx, { kind: 'create', ...options }),
+    resume: async options => fixture.factory.start(ownerCtx, { kind: 'resume', sessionId: options.resumeSessionId }),
+    createFromData: async data => fixture.factory.start(ownerCtx, { kind: 'data', data }),
   }
   return { fixture, state, hooks, events, ownerCtx, ownerEffects, rootEffects, makeData, agents, sessions, tracked }
 }
 
 const routes = {
-  create: x => x.fixture.create('test-session'),
   createAgent: x => x.ownerCtx.agents.create({ sessionId: 'test-session' }),
   resume: x => x.ownerCtx.agents.resume({ resumeSessionId: 'test-session' }),
-  createFromData: x => x.ownerCtx.agents.createFromData(x.makeData(), { mode: 'create' }),
-  restoreFromData: x => x.ownerCtx.agents.createFromData(x.makeData(), { mode: 'restore' }),
+  createFromData: x => x.ownerCtx.agents.createFromData(x.makeData()),
 }
 
 test('rejects unknown, malformed and non-string source before patching', () => {
@@ -206,7 +204,7 @@ sourceTest('strict fingerprint, CRLF normalization and complete TypeScript synta
   assert.throws(() => patchAgentLoop(`${source}\n`), /SHA256/)
   assert.throws(() => patchAgentLoop(patched), /SHA256/)
   assert.doesNotThrow(() => stripTypeScriptTypes(patched, { mode: 'transform' }))
-  assert.equal((patched.match(/this\.sessionDeletionState\(\)\.runActivation\(/g) ?? []).length, 3)
+  assert.equal((patched.match(/this\.sessionDeletionState\(\)\.runActivation\(/g) ?? []).length, 2)
   assert.match(patched, /static inject = \[.*'sessionDeletionRuntime'\]/)
   // The original initializer registers the plain factory, not the Service.
   const start = '  protected async [Service.init]()'
@@ -231,10 +229,10 @@ for (const [name, invoke] of Object.entries(routes)) {
     const result = await invoke(x)
     const handle = x.state.handles.get('test-session')
     assert.ok(handle)
-    assert.equal(name === 'create' ? result : result.agent, handle.agent)
+    assert.equal(result.agent, handle.agent)
     assert.equal(x.events.filter(item => item === 'admitted').length, 1, 'one gate per factory dispatch')
     assert.equal(x.events.filter(item => item === 'track-wrapper').length, 1)
-    assert.ok(x.events.includes(`prepare:${['resume', 'restoreFromData'].includes(name) ? 'restore' : 'create'}`))
+    assert.ok(x.events.includes(`prepare:${name === 'resume' ? 'restore' : 'create'}`))
     assert.ok(x.events.indexOf('data-flush') < x.events.indexOf('session-enter'))
     assert.ok(x.events.indexOf('restore-inbox') < x.events.indexOf('agent-enter'))
     assert.equal(x.state.inflight.size, 0)
@@ -381,7 +379,7 @@ sourceTest('data handover rejected by a parent fence awaits close and does not e
   const data = x.makeData({ id: 'child', origin: 'subagent', parentSession: 'parent' })
   let closes = 0
   data.close = async () => { closes++; started.resolve(); await released.promise }
-  const operation = x.ownerCtx.agents.createFromData(data, { mode: 'restore' })
+  const operation = x.ownerCtx.agents.createFromData(data)
   let finished = false
   void operation.finally(() => { finished = true }).catch(() => {})
   await started.promise
@@ -393,10 +391,10 @@ sourceTest('data handover rejected by a parent fence awaits close and does not e
   assert.equal(state.activations.size, 0)
 })
 
-sourceTest('data handover after admission closes exactly once on preparation and restore flush failures', async () => {
+sourceTest('data handover after admission closes exactly once on preparation and flush failures', async () => {
   for (const hook of ['failPrepare', 'failFlush', 'failAnnounce']) {
     const x = createFixture(new DeletionRuntime()); x.hooks[hook] = true
-    await assert.rejects(routes.restoreFromData(x), /failed/)
+    await assert.rejects(routes.createFromData(x), /failed/)
     assert.equal(x.events.filter(event => event === 'writer-closed').length, 1, hook)
     assert.equal(x.state.handles.size, 0)
     assert.equal(x.state.activations.size, 0)
@@ -408,7 +406,7 @@ sourceTest('data handover honors subagent ownership, not an independent fork par
   const state = new DeletionRuntime(); const x = createFixture(state)
   state.block(['parent'], {})
   const data = x.makeData({ id: 'fork', parentSession: 'parent', isSeeded: true })
-  const handle = await x.ownerCtx.agents.createFromData(data, { mode: 'create' })
+  const handle = await x.ownerCtx.agents.createFromData(data)
   assert.equal(state.parents.has('fork'), false)
   assert.equal(state.handles.get('fork'), handle)
   await handle.dispose()
@@ -418,7 +416,7 @@ sourceTest('late child handover publication during a committed parent drain disp
   const state = new DeletionRuntime(); const x = createFixture(state)
   x.hooks.announceWait = deferred()
   const data = x.makeData({ id: 'child', origin: 'subagent', parentSession: 'root' })
-  const job = x.ownerCtx.agents.createFromData(data, { mode: 'create' })
+  const job = x.ownerCtx.agents.createFromData(data)
   await x.hooks.announced.promise
   const fence = {}; state.block(['root'], fence); state.commitBlock(fence)
   const draining = state.drainActivations(['root'])
