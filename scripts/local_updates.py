@@ -15,7 +15,7 @@ from publish_session_delete import (BUNDLES, EXE, ROOT, Publisher, atomic_record
                                     launch, physical, registered_bundles, release_version, require, snapshot, utc)
 
 ALLOWED = tuple(BUNDLES)
-FINAL = {'confirmed', 'cancelled', 'rolled-back'}
+FINAL = {'confirmed', 'cancelled', 'rolled-back', 'superseded'}
 STAGED = {'pending', 'waiting', 'verifying', 'blocked'}
 DIRTY = {'committing', 'rolling-back', 'recovery-required'}
 ANCHOR = EXE.parent / 'resources/app.asar/dsh/node_modules/@deepseek-ai/dsh'
@@ -171,7 +171,7 @@ class Queue:
             data['state'] = 'interrupted'
         return data
 
-    def diagnose(self):
+    def installed_compatibility(self):
         # Works even when all plugin modules were rejected. No profile load or code from
         # installed bundles. Use DSH's own evaluator, not a second semver implementation.
         installed = {}
@@ -198,7 +198,10 @@ class Queue:
                                 env=dict(os.environ, ELECTRON_RUN_AS_NODE='1', DSH_INSTALL_DIR=str(ANCHOR)),
                                 creationflags=subprocess.CREATE_NO_WINDOW, encoding='utf-8', timeout=20)
         require(result.returncode == 0, result.stderr[-1200:])
-        report = json.loads(result.stdout)
+        return json.loads(result.stdout)
+
+    def diagnose(self):
+        report = self.installed_compatibility()
         state = self.status()
         report['queue'] = {k: state[k] for k in ('state', 'id', 'locked', 'detail') if k in state}
         if 'items' in state:
@@ -334,6 +337,29 @@ class Queue:
         child = launch([sys.executable, '-I', '-B', str(Path(__file__).resolve()), 'worker'], request, env)
         return dict(request, pid=child.pid)
 
+    def supersede(self, txid):
+        # A Desktop upgrade may make the previous live check impossible. Preserve
+        # the receipt as unverified; never treat this as confirm or recovery.
+        with self.lock():
+            data = self.load(txid)
+            require(data['state'] == 'applied', 'Not awaiting live confirmation')
+            current = installation()
+            require(current != data['install'], 'Desktop installation has not changed')
+            report = self.installed_compatibility()
+            require(report['version'] != data['runtime'], 'Desktop version has not changed')
+            refused = []
+            for pub, item in self.pairs(data):
+                require(layout(pub, item) == 'updated', 'Expected intact switched directories')
+                package = report['packages'][pub.name]
+                require(package.get('version') == item['new'] and type(package.get('admitted')) is bool,
+                        'Could not verify installed package: ' + pub.name)
+                if not package['admitted']:
+                    refused.append(pub.name)
+            require(refused, 'No bundle from this batch was refused')
+            require(installation() == current, 'Desktop changed during inspection')
+            self.write(data, 'superseded', 'Not live-verified; DSH ' + report['version'] +
+                       ' rejected: ' + ', '.join(refused), supersededRuntime=report['version'])
+
     def confirm(self, txid):
         # Human/Agent attestation only after checking the live Host and Client, never automatic.
         with self.lock():
@@ -351,7 +377,7 @@ def main():
     stage = actions.add_parser('stage')
     stage.add_argument('--runtime', required=True)
     stage.add_argument('--package', nargs=3, action='append', required=True, metavar=('NAME', 'VERSION', 'SHA256'))
-    for name in ('arm', 'cancel', 'recover', 'confirm'):
+    for name in ('arm', 'cancel', 'recover', 'confirm', 'supersede'):
         command = actions.add_parser(name)
         command.add_argument('id')
         if name == 'arm':

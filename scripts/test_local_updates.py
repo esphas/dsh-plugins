@@ -284,6 +284,40 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(self.q.status()['state'], 'confirmed')
         self.assertTrue(self.q.pubs['multiverse'].next.is_dir())
 
+    def test_supersede_only_refused_after_desktop_change(self):
+        data = self.stage()
+        txid = data['id']
+        with self.assertRaisesRegex(RuntimeError, 'Not awaiting'):
+            self.q.supersede(txid)
+        with self.offline():
+            self.q.commit(data, lambda: None)
+        with self.assertRaisesRegex(RuntimeError, 'has not changed'):
+            self.q.supersede(txid)
+        report = dict(version=self.runtime, packages={name: dict(version=item['new'], admitted=True)
+                                                     for name, item in data['items'].items()})
+        with patch.object(u, 'installation', return_value=['new']), \
+                patch.object(self.q, 'installed_compatibility', return_value=report):
+            with self.assertRaisesRegex(RuntimeError, 'version has not changed'):
+                self.q.supersede(txid)
+            report['version'] = '9.0.0'
+            with self.assertRaisesRegex(RuntimeError, 'No bundle'):
+                self.q.supersede(txid)
+            report['packages']['multiverse']['admitted'] = False
+            pub = self.q.pubs['multiverse']
+            backup = pub.backup(data['items']['multiverse'])
+            original_snapshot = u.snapshot
+            with patch.object(u, 'snapshot', side_effect=lambda p: {} if p == backup else original_snapshot(p)):
+                with self.assertRaisesRegex(RuntimeError, 'Unexpected directory'):
+                    self.q.supersede(txid)
+            self.assertEqual(self.q.status()['state'], 'applied')
+            self.q.supersede(txid)
+        receipt = self.q.load(txid)
+        self.assertEqual(receipt['state'], 'superseded')
+        self.assertEqual(receipt['events'][:-1], data['events'])
+        self.check(receipt, 'updated')
+        with self.assertRaisesRegex(RuntimeError, 'Not awaiting'):
+            self.q.confirm(txid)
+
     def test_cancel_during_validation(self):
         data = self.stage()
         with self.offline():
