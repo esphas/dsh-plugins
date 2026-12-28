@@ -1,4 +1,4 @@
-param([string]$Node = 'node', [string]$Pnpm)
+param([string]$Node = 'node', [string]$Pnpm, [switch]$FullSmoke)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 if (!$env:DSH_INSTALL_DIR -or !$env:DSH_NODE_EXECUTABLE) { throw 'Use a DSH Desktop PowerShell session.' }
@@ -17,6 +17,11 @@ try {
     $icon = [xml]::new()
     $icon.Load("$release/icon.svg")
     if ($icon.DocumentElement.LocalName -ne 'svg' -or (Get-Item "$release/icon.svg").Length -gt 262144) { throw 'Invalid SVG' }
+    # Routine releases run the selected linked check once, in the shared queue.
+    if (!$FullSmoke) {
+        Write-Output "Packed (not tested): $release" (Get-FileHash -LiteralPath $archive).Hash
+        return
+    }
     $start = [Diagnostics.ProcessStartInfo]::new($env:DSH_NODE_EXECUTABLE)
     $start.UseShellExecute = $false
     $start.RedirectStandardOutput = $start.RedirectStandardError = $true

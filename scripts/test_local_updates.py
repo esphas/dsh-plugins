@@ -31,7 +31,7 @@ class WorkerTests(unittest.TestCase):
             self.assertFalse(d.shared_shell_job(0x1800, members, shell))
 
 
-class BatchTests(unittest.TestCase):
+class QueueFixture(unittest.TestCase):
     def setUp(self):
         # TemporaryDirectory uses an owner-only ACL on Windows. Use an independent
         # sibling with normal inherited permissions, just like the two real candidates.
@@ -50,6 +50,80 @@ class BatchTests(unittest.TestCase):
         (self.profile / 'node_modules').mkdir(parents=True)
         self.q = u.Queue(self.root, self.profile)
         self.pins = {}
+        self.scripts = self.root / 'scripts'
+        self.scripts.mkdir()
+        for name in ('check-local-links.mjs', 'local-bundles.json', 'local_updates.py', 'desktop_lifecycle.py', 'publish_session_delete.py'):
+            shutil.copyfile(u.ROOT / 'scripts' / name, self.scripts / name)
+
+    def pack_source(self, name=COMPOSER):
+        # Only pack the requested plugin into this fixture, never a real release.
+        pub = self.q.pubs[name]
+        source = u.ROOT / 'plugins' / name
+        version = u.release_version(source, name)
+        dest = self.root / 'plugins' / name
+        dest.mkdir(parents=True)
+        deps = Path(sys.executable).parents[1]
+        subprocess.run([deps / 'node/bin/node.exe', deps / 'pnpm/bin/pnpm.mjs', 'pack', '--pack-destination', dest],
+                       cwd=source, check=True, timeout=45, stdout=subprocess.DEVNULL)
+        archive = dest / f'{name}-{version}.tgz'
+        with tarfile.open(archive, 'r:gz') as package:
+            for member in package:
+                self.assertTrue(member.isfile() and member.name.startswith('package/'))
+                package.extract(member, dest, filter='data')
+        shutil.copytree(dest / 'package', pub.next)
+        pub.current.mkdir()
+        (pub.current / 'package.json').write_text(json.dumps(dict(name=name, version='0.0.0')))
+        api.CreateJunction(str(pub.current), str(pub.link))
+        self.pins[name] = (version, hashlib.sha256(archive.read_bytes()).hexdigest())
+
+
+class ReviewTests(QueueFixture):
+    def test_scope_and_origin(self):
+        self.pack_source()
+        pub = self.q.pubs[COMPOSER]
+        manifest = u.read(pub.next / 'package.json')
+        (pub.current / 'package.json').write_text(json.dumps(dict(manifest, version='0.0.0')))
+        self.assertEqual(u.infer_scope(pub, ['package.json', 'README.md', 'test/plan.test.mjs']), 'metadata')
+        self.assertEqual(u.infer_scope(pub, ['client.js', 'locale/en.json']), 'client')
+        self.assertEqual(u.infer_scope(pub, ['index.js', 'client.js']), 'both')
+        (pub.current / 'package.json').write_text(json.dumps(dict(manifest, engines={'dsh': '=0.1.0'}, version='0.0.0')))
+        self.assertEqual(u.infer_scope(pub, ['package.json']), 'compat')
+        with patch.object(u.Publisher, 'smoke') as smoke, patch.object(u, 'linked_check', return_value='linked') as links:
+            data = self.q.stage(self.pins, '0.4.0-rc.1', reviews={COMPOSER: ('upstream', 'client')})
+            smoke.assert_not_called()
+            links.assert_called_once()
+            self.assertEqual(data['checks']['packages'][COMPOSER]['smoke'], 'link')
+            data['checks']['integration'] = True
+            self.q.write(data, 'pending')
+            with self.assertRaisesRegex(RuntimeError, 'Transaction changed'):
+                self.q.load()
+
+    def test_quick_candidate_checks(self):
+        # Both quick branches, but merely batching these packages must not start the joint test.
+        self.pack_source('dsh-session-delete')
+        self.pack_source('multiverse')
+        runtime = u.read(self.q.pubs['dsh-session-delete'].next / 'dist/build-info.json')['dshVersion']
+        data = self.q.stage(self.pins, runtime, reviews={'dsh-session-delete': ('upstream', 'auto'),
+                                                        'multiverse': ('local', 'compat')})
+        core, desktop, linked = data['preflight']
+        self.assertIn('workspace and JSONL session visible', core)
+        self.assertNotIn('fixture deletion announced', core)
+        self.assertIn('private desktop, cwd', desktop)
+        self.assertNotIn('job_kill', desktop)
+        self.assertNotIn('replacement AgentLoop', linked)
+        self.assertIn('6 linked entries', linked)
+
+    def test_composer_compat(self):
+        self.pack_source()
+        runtime = self.q.installed_compatibility()['version']
+        data = self.q.stage(self.pins, runtime, reviews={COMPOSER: ('local', 'compat')})
+        self.assertIn('apply: all assertions passed', data['preflight'][0])
+        self.assertIn('1 linked entries', data['preflight'][-1])
+
+
+class BatchTests(QueueFixture):
+    def setUp(self):
+        super().setUp()
         for name in ('dsh-session-delete', 'multiverse'):
             pub = self.q.pubs[name]
             src = u.ROOT / '.local-releases' / name
@@ -72,32 +146,7 @@ class BatchTests(unittest.TestCase):
                 (pub.current / 'package.json').write_text(json.dumps(dict(name=name, version='0.0.0')))
             api.CreateJunction(str(pub.current), str(pub.link))
             self.pins[name] = (version, hashlib.sha256(dest.read_bytes()).hexdigest())
-        self.scripts = self.root / 'scripts'
-        self.scripts.mkdir()
-        for name in ('check-local-links.mjs', 'local-bundles.json', 'local_updates.py', 'desktop_lifecycle.py', 'publish_session_delete.py'):
-            shutil.copyfile(u.ROOT / 'scripts' / name, self.scripts / name)
         self.runtime = u.read(self.q.pubs['dsh-session-delete'].next / 'dist/build-info.json')['dshVersion']
-
-    def add_composer(self):
-        # Pack the actual source into the fixture. No real archive, candidate or release is created.
-        pub = self.q.pubs[COMPOSER]
-        source = u.ROOT / 'plugins' / COMPOSER
-        version = u.release_version(source, COMPOSER)
-        dest = self.root / 'plugins' / COMPOSER
-        dest.mkdir(parents=True)
-        deps = Path(sys.executable).parents[1]
-        subprocess.run([deps / 'node/bin/node.exe', deps / 'pnpm/bin/pnpm.mjs', 'pack', '--pack-destination', dest],
-                       cwd=source, check=True, timeout=45, stdout=subprocess.DEVNULL)
-        archive = dest / f'{COMPOSER}-{version}.tgz'
-        with tarfile.open(archive, 'r:gz') as package:
-            for member in package:
-                self.assertTrue(member.isfile() and member.name.startswith('package/'))
-                package.extract(member, dest, filter='data')
-        shutil.copytree(dest / 'package', pub.next)
-        pub.current.mkdir()
-        (pub.current / 'package.json').write_text(json.dumps(dict(name=COMPOSER, version='0.0.0')))
-        api.CreateJunction(str(pub.current), str(pub.link))
-        self.pins[COMPOSER] = (version, hashlib.sha256(archive.read_bytes()).hexdigest())
 
     def stage(self):
         with patch.object(u.Queue, 'smoke', return_value=['fixture']):
@@ -175,20 +224,29 @@ class BatchTests(unittest.TestCase):
         smoke.assert_not_called()
         self.assertEqual(self.q.status()['state'], 'blocked')
 
-    def test_failed_second_preflight(self):
-        data = self.stage()
-        with patch.object(d, 'require_closed'), patch.object(u.Publisher, 'smoke', side_effect=['ok', RuntimeError('not ready')]), self.assertRaisesRegex(RuntimeError, 'not ready'):
+    def test_failed_preflight_never_queued(self):
+        with patch.object(u.Publisher, 'smoke', side_effect=RuntimeError('not ready')), self.assertRaisesRegex(RuntimeError, 'not ready'):
+            self.q.stage(self.pins, self.runtime)
+        self.assertEqual(self.q.status()['state'], 'empty')
+
+    def test_only_stage_executes_functional_checks(self):
+        with patch.object(u.Publisher, 'smoke', return_value='ok') as smoke, \
+                patch.object(u, 'linked_check', wraps=u.linked_check) as linked, patch.object(d, 'require_closed'):
+            data = self.q.stage(self.pins, self.runtime, integration=True,
+                                reviews={'multiverse': ('local', 'host'), 'dsh-session-delete': ('local', 'host')})
             self.q.commit(data, lambda: None)
-        self.assertEqual(self.q.status()['state'], 'blocked')
-        self.check(data, 'original')
+            smoke.assert_called_once_with(quick=False)
+            linked.assert_called_once()
+            self.assertIn('desktop_exec on replacement AgentLoop', data['preflight'][-1])
+            self.assertEqual(self.q.status()['state'], 'applied')
 
     def test_early_relaunch(self):
         data = self.stage()
-        with self.offline(), patch.object(d, 'require_closed', side_effect=[None, None, RuntimeError('early restart')]), self.assertRaisesRegex(RuntimeError, 'early restart'):
+        with self.offline(), patch.object(d, 'require_closed', side_effect=[None, RuntimeError('early restart')]), self.assertRaisesRegex(RuntimeError, 'early restart'):
             self.q.commit(data, lambda: None)
         self.check(data, 'original')
         self.assertEqual(self.q.status()['state'], 'blocked')
-        self.assertEqual([r['event'] for r in self.q.status()['events']][-2:], ['checking:dsh-session-delete', 'blocked'])
+        self.assertEqual([r['event'] for r in self.q.status()['events']][-2:], ['verifying', 'blocked'])
 
     def test_retry_keeps_previous_blocker(self):
         data = self.stage()
@@ -233,7 +291,7 @@ class BatchTests(unittest.TestCase):
             u.registered_bundles(registry)
 
     def test_shortcut_only_and_mixed_without_core(self):
-        self.add_composer()
+        self.pack_source()
         data = self.q.stage({COMPOSER: self.pins[COMPOSER]}, self.runtime)
         self.assertIn('apply: all assertions passed', data['preflight'][0])
         self.assertIn('1 linked entries', data['preflight'][-1])
@@ -245,7 +303,7 @@ class BatchTests(unittest.TestCase):
         self.assertNotIn('replacement AgentLoop', log)
 
     def test_third_rename_restores_every_plugin(self):
-        self.add_composer()
+        self.pack_source()
         data = self.stage()
         original = Path.rename
         def rename(src, dst):
@@ -391,13 +449,11 @@ class BatchTests(unittest.TestCase):
                 self.assertEqual(final['state'], 'applied', final)
                 self.assertEqual(final.get('launchedPid'), 12345, final)
                 self.assertEqual([r['event'] for r in final['events']], [
-                    'pending', 'waiting', 'target-exited', 'verifying',
-                    *('checking:' + name for name in self.pins), 'checking:linked-profile', 'committing',
+                    'pending', 'waiting', 'target-exited', 'verifying', 'committing',
                     *('switched:' + name for name in self.pins), 'applied', 'reopen-launched'])
-                self.assertIn('desktop_exec on replacement AgentLoop', final['verification'][-1])
-                self.assertIn(f'{7 if COMPOSER in self.pins else 6} linked entries', final['verification'][-1])
+                self.assertIn('digests match preflight', final['verification'][-1])
+                self.assertEqual(final['preflight'], data['preflight'])
                 self.check(data, 'updated')
-                print(final['verification'][-1], 'before simulated reopen')
 
     def test_detached_cancel(self):
         self.exercise_worker(True)
@@ -406,7 +462,7 @@ class BatchTests(unittest.TestCase):
         self.exercise_worker(False)
 
     def test_detached_three_candidates(self):
-        self.add_composer()
+        self.pack_source()
         self.exercise_worker(False)
 
 

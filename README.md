@@ -32,9 +32,36 @@ scripts/
 
 ## 本地插件维护规范
 
+### 按影响范围升级
+
+**默认只测受影响的行为，明确不做过度防守性测试。** 本仓库面向知情接受这一取舍的使用者：未覆盖的路径可能有回归。一次同步不是一次全仓发布，一次合批也不是要求每个插件彼此测试。
+
+先看实际在用版本到目标版本的差异（可能跨多个提交），再看本地未提交改动。按包列出来源、改动影响和最小验证。没有影响的功能不测、不要求人工复验。只改文档、测试或发布工具，不重发插件；工具改动只运行相关用例。公共代码只追踪实际调用它且行为会改变的插件。仅当整个范围确实受影响或用户明确要求时才扩到全量。
+
+| 兼容信心 | 判断依据 | 宿主升级时的动作 |
+| --- | --- | --- |
+| 高 · 输入框快捷键 | 公开设置槽和键盘事件，不替换宿主服务 | 保留旧版 `0.3.0-rc.5`，从 `0.4.0-rc.1` 起覆盖同一 0.4.x。直接验证设置或一次按键；越界时先试目标版本，成功只更新必要声明和包版本。 |
+| 中 · Multiverse | 工具、网关、任务与 Windows 原生进程协作 | 从 `0.4.0-rc.1` 覆盖本轮后续 RC 和正式版，不含 `0.4.1` 预发布。只检查变化接口，必要时一次 `desktop_exec`；不要默认重跑图形、后台和权限矩阵。 |
+| 低 · 会话删除 | 替换核心服务，读写持久化格式，依赖内部源码 | 逐版精确声明，保留指纹、共享依赖检查和五服务联合就绪；只对改变的协议补行为回归。 |
+
+声明表示**预期兼容**，不代表每个未来版本都做过实测。范围内且功能正常，不因宿主换版重新打包。越界时在源码候选里更新声明，用目标 Desktop 验证，不修改在用副本；失败或升级指南明确命中破坏性变化时才做对应适配。新增权限、持久化或内部依赖时重新评估信心。
+
+**同步与本地开发分开处理。** 本仓库上游提交视为已在开发机验收。纯同步用 `--review <包名> upstream auto`，不重复跑源码套件、队列回归或开发机人工清单；只核对本机加载、构建产物和确有环境差异的行为。第三方来源不享受此假设。同批逐包判断，夹有本地修改的包用 `local`，只补本地变动相关的测试。
+
+`stage` 的 `--review <包名> <local|upstream> <范围>` 可逐包重复；不传默认 `local auto`。来源由执行者按 Git 差异标注，不依赖远端名称自动授信。`auto` 比较正式目录和候选包的实际文件，包含新增和删除，忽略版本号、文档、测试和翻译等非逻辑差异。文件级推断不能识别同一文件里的文案、重编译噪声或跨包语义，按源码复核后可显式选范围：
+
+| 范围 | 例子 | 选测与重开验收 |
+| --- | --- | --- |
+| `metadata` | 仅文案、图标、包版本 | 不跑业务回归；若需发布，只核对相关显示或版本。 |
+| `client` | 设置、按钮、预览布局 | 只验改动交互，不启动无关桌面任务或删除流程。 |
+| `compat` | 目标宿主或依赖兼容声明 | 直接验证该插件最短代表路径，不跑全套。 |
+| `host` / `both` | Host 逻辑 / 同时影响客户端 | 本地改动只补涉及的行为；只在客户端也受影响时验界面。 |
+
+回执 `checks.packages` 记录来源、范围、信心和验证方式。`link` 仅做本批官方链接与入口导入，`quick` 追加最短本机验证，`package` 追加该包的功能冒烟，不等于全量测试。输入框的 Host 配置只在相关范围检查；会话删除始终至少检查联合就绪，纯同步或非 Host 改动不提交测试删除。只在替代 AgentLoop 和桌面工具的交互确实变化且两个包都在授权批次时加 `--integration`；仅更新一端时按需用现有另一端验证，不为测试捎带发布。重开后仅补无法在隔离环境确认的受影响项；向用户说明覆盖范围，不把未测项报为通过。
+
 ### 1. 选定长期不变的目录
 
-| 已接入插件 | `link:` 目标（相对仓库根） | 重开后的功能验收 |
+| 已接入插件 | `link:` 目标（相对仓库根） | 重开后按影响选取（不是必测清单） |
 | --- | --- | --- |
 | [输入框快捷键](<plugins/dsh-composer-enter-bindings/README.md>) | `.local-releases/dsh-composer-enter-bindings/` | Host 配置项、客户端设置行、原有 `enterMode` 与按键行为 |
 | [会话删除](<plugins/dsh-session-delete/README.md>) | `.local-releases/dsh-session-delete/` | 五个入口、工作区、删除菜单与 `session-deletion.confirm`，不删除用户会话 |
@@ -64,10 +91,10 @@ $target = 'E:\dsh-plugins\.local-releases\dsh-session-delete'
 
 Agent 为每个新插件完成以下工作后再交付。已安装但未登记的仓库插件，先补齐接入条件再更新。登记不安装插件，也不授权发布。市场包、官方内置包和其他仓库的插件不在此队列中。
 
-1. **登记入口。** 在 [local-bundles.json](scripts/local-bundles.json) 增加包名。按 patch 插入顺序把每个 Host 行的 `id` 映射到 `package.json` 的 `exports` 键，如 `"example": { "entries": { "example-host": "." } }`。多入口参考会话删除。登记表不接受命令、路径或自定义重启动作。不要靠扫描 `.next` 自动信任新包。
-2. **明确兼容范围。** 对 `engines.dsh` 逐版审核，使用精确版本或用 `||` 连接的精确版本。对没有该字段的既有插件，在登记表中列出 `reviewedDsh` 精确版本；它只约束本仓库的验收，不能绕过官方准入。宿主升级后重新审核。
+1. **登记入口。** 在 [local-bundles.json](scripts/local-bundles.json) 增加包名。按 patch 插入顺序把每个 Host 行的 `id` 映射到 `package.json` 的 `exports` 键，如 `"example": { "confidence": "high", "entries": { "example-host": "." } }`。多入口参考会话删除。登记表不接受命令、路径或自定义重启动作。不要靠扫描 `.next` 自动信任新包。
+2. **明确兼容范围。** `confidence` 按实际行为选 `high`、`medium`、`low`（未填按低）。高、中信心使用有边界的 `engines.dsh`，交给官方判断器解析含预发布后缀的版本；低信心只允许精确版本或用 `||` 连接的精确版本。没有声明的旧包在登记表列出 `reviewedDsh` 精确版本；不能绕过官方准入。
 3. **提供包内功能测试。** 把 `scripts/smoke-linked.mjs` 和所需资源列入包的 `files`。Agent 使用 Desktop Electron 的 Node 模式执行，`process.argv[2]` 是独立候选的绝对路径。失败返回非零；成功最后一行输出 `PASS: linked <包名>@<版本>`。可参考[输入框测试](plugins/dsh-composer-enter-bindings/scripts/smoke-linked.mjs)。会话删除沿用五个服务共同就绪的专用检查。不要依赖源码、开发依赖或真实用户数据。
-4. **验证组合。** 用临时 profile 测试单包及与已有插件的混合批次。公共验收器检查 Host 行 ID、模块名、顺序和原始导出路径；有跨包行为时增加对应联合测试，按包名组合触发，不依赖批次大小。新增原生进程、特殊导出或其他发布布局时，先补离线保护和测试，不绕过队列。
+4. **只测真实交互。** 公共验收器检查本批 Host 行 ID、模块名、顺序和原始导出路径；有跨包依赖时只补受影响的联合测试，不枚举组合。新增原生进程、特殊导出或其他发布布局时，只补相应保护和测试。
 5. **写明上线检查。** 在插件 README 和上表记录构建、测试、固定目标、重开后的可观察结果。更新具备同一条件的多个插件时，可在一次授权范围内合批，复用一次退出和重开。
 
 `link:` 不会自动构建、安装新依赖或处理 DSH 升级造成的不兼容。出现这些变化时先按插件说明准备并验证新版本，不用版本豁免代替适配。
@@ -81,19 +108,21 @@ Agent 为每个新插件完成以下工作后再交付。已安装但未登记�
 #### 操作流程（由 Agent 执行）
 
 1. 核对 `Runtime.getVersion`、`list_bundles`、`source`、启用状态和实际目录。先查 [本地队列](scripts/local_updates.py) 的 `status` 和 `diagnose`。后者用官方加载器判断安装清单的准入条件，即使插件已被拒载也能用；它不代表 Host 已挂载。没有自动批准未知版本的逻辑。
-2. 仅在用户授权发布后，按各插件说明构建、回归并核验存档。版本用递增的 `X.Y.Z`，保留 `plugins/<包名>/<包名>-<版本>.tgz`（作用域包 `@scope/name` 的存档名为 `scope-name-<版本>.tgz`）。将 `package/` 内完整内容安全解包到**全新** `.local-releases/<包名>.next`，使用常规继承权限的独立目录，无源码链接、私有依赖或硬链接。每个授权包传一组 `--package`，填写实际审核的版本和 SHA-256。`$python` 使用 `load_workspace_dependencies` 返回的 Python 3.12；以下为 Agent 在仓库根目录的示例：
+2. 仅在用户授权发布后，按上表选测、构建并核验存档。版本用递增的 `X.Y.Z`，保留 `plugins/<包名>/<包名>-<版本>.tgz`（作用域包 `@scope/name` 的存档名为 `scope-name-<版本>.tgz`）。将 `package/` 内完整内容安全解包到**全新** `.local-releases/<包名>.next`，使用常规继承权限的独立目录，无源码链接、私有依赖或硬链接。每个授权包传一组 `--package`，填写实际审核的版本和 SHA-256。`$python` 使用 `load_workspace_dependencies` 返回的 Python 3.12；以下为 Agent 在仓库根目录的示例：
 
    ```powershell
    $tool = '.\scripts\local_updates.py'
    & $python -I -B $tool status
    & $python -I -B $tool diagnose
-   $batch = @('--package', $name, $version, $sha256)
+    $batch = @('--package', $name, $version, $sha256)
+   # 仅在该包为纯上游同步时追加：
+   # $batch += @('--review', $name, 'upstream', 'auto')
    # 多包时每增加一个已授权包，追加一次：
    # $batch += @('--package', $otherName, $otherVersion, $otherSha256)
    & $python -I -B $tool stage --runtime $runtime @batch
    ```
 
-3. `stage` 逐包校验存档、候选和功能，再在同一临时 profile 做[联合验收](scripts/check-local-links.mjs)。只要同批包含会话删除和 Multiverse，就用替代 AgentLoop 执行受限的 `desktop_exec`，核对删除服务、工作区、存储和调度。`pending` 只表示入队，不启动后台进程，无截止时间。一次只保留一个未完成批次；换批前先完成或取消原批。等待时不得改登记表、验收器、存档、候选或链接。回执在 `.local-releases/.updates/current.json`，上个完成批次随下一次入队按 ID 留档。
+3. `stage` 只对指定包校验存档、候选，执行一次选定验证及[临时链接检查](scripts/check-local-links.mjs)。核对 `checks` 和 `preflight`。`pending` 只表示入队，不启动后台进程，无截止时间。一次只保留一个未完成批次；换批前先完成或取消原批。等待时不得改登记表、验收器、存档、候选或链接。回执在 `.local-releases/.updates/current.json`，上个完成批次随下一次入队按 ID 留档。
 4. 让用户选择 **本次更新成功后重开**、**退出后只更新** 或 **稍后**。稍后时保持 `pending`。有本次明确许可才带 `--reopen`，只更新则省略该参数。`$id` 取本次 `stage` 的 ID。启动后另一次调用 `status`，核对 ID、目标实例、`pid`、`locked: true`、`independent: true`、`waiting` 及 `reopen` 选择，确认独立进程存在再通知用户退出。
 
    ```powershell
@@ -101,8 +130,8 @@ Agent 为每个新插件完成以下工作后再交付。已安装但未登记�
    & $python -I -B $tool status
    ```
 
-5. 用户先结束需要保留的工作和 Multiverse 测试，再从托盘完全退出。不要抢先重开。[一次性助手](scripts/desktop_lifecycle.py) 绑定官方进程路径、PID 和创建时间，用 Windows 进程句柄与取消事件等待，不轮询、不强退、不设置退出期限。退出后核对进程、安装身份、链接、存档及目录摘要，重新做隔离验收；随后每包保留 `.backup-<旧版本>` 再整体切换。每次切换前再次核对 Desktop 和 Runner 均已离线。`--reopen` 只在整批 `applied` 后尝试用干净的用户环境启动官方程序一次；不传递 `ELECTRON_RUN_AS_NODE`，不重放命令行。若失败或发现用户已启动则不重开、不循环重试。
-6. 重开后对照 `status`、`diagnose` 和本次 `events`，逐包检查正式目录、备份、`list_bundles` 的版本与固定来源、`list_plugins` 的实际挂载状态。执行第 1 节和各插件 README 中的功能验收，涉及界面时核对当前客户端。整批通过才执行 `& $python -I -B $tool confirm $id`。`applied` 或 `launchedPid` 不代表验收完成。任一项未通过则保留回执与备份，说明差异，不在线回退。
+5. 用户先结束需要保留的工作和 Multiverse 测试，再从托盘完全退出。不要抢先重开。[一次性助手](scripts/desktop_lifecycle.py) 绑定官方进程路径、PID 和创建时间，用 Windows 进程句柄与取消事件等待，不轮询、不强退、不设置退出期限。退出后核对进程、安装身份、验收器、链接、存档及目录摘要，不重复功能测试；随后每包保留 `.backup-<旧版本>` 再整体切换。每次切换前再次核对 Desktop 和 Runner 均已离线。`--reopen` 只在整批 `applied` 后尝试用干净的用户环境启动官方程序一次；不传递 `ELECTRON_RUN_AS_NODE`，不重放命令行。若失败或发现用户已启动则不重开、不循环重试。
+6. 重开后对照 `status`、`diagnose` 和本次 `events`，核对本批正式目录、备份、`list_bundles` 的版本与固定来源、`list_plugins` 的实际挂载。按 `checks` 和实际改动从插件 README 选取相关验收，不逐条重做。范围内通过才执行 `& $python -I -B $tool confirm $id`。`applied` 或 `launchedPid` 不代表验收完成。任一项未通过则保留回执与备份，说明差异，不在线回退。
 
 #### 中断、取消和恢复
 
@@ -110,7 +139,7 @@ Agent 为每个新插件完成以下工作后再交付。已安装但未登记�
 - `cancel $id` 取消未提交的整批；等待中唤醒事件，验收中在安全边界处理，须再查 `cancelled`。提交开始后不能取消。`blocked` 不自动重试；先核对本次 `attempt` 对应的事件、阻断进程与各包布局。仍为原始布局且复验通过时，重新取得本次授权再 `arm`。宿主、登记表、验收器或候选变化必须重新审核、重新入队。旧 `publish-session-delete.ps1` 不再用于发布；已有队列回执时拒绝从旧入口切换。
 - 电脑重启或助手意外终止时，磁盘记录仍在，不注册登录任务。`status` 根据操作系统锁识别 `interrupted`。若在 `waiting` / `verifying` 中断，复核后重新取得本次授权并 `arm`；不会自动沿用上次重开授权。若提前另开实例，助手安全中止，不能拦截外部启动。
 - 两次目录改名不是原子事务。提交前持久化 `committing`；出现错误时先核验全批目录摘要，再按逆序回退。`rolled-back` 保留全部候选。若提交或回退中断、或 `recovery-required`，**先停止启动，核对备份、固定路径、候选及批次 ID**。仅在完全离线时执行 `& $python -I -B $tool recover $id`，只恢复可由摘要唯一识别的原版、两次改名之间的缺口或已切换布局。未知布局停止人工核对，不覆盖、不清理。
-- 回归：`& $python -I -B .\scripts\test_local_updates.py`。使用 DSH 捆绑的 Python、Node 和 pnpm，需保留会话删除与 Multiverse 的候选（或已切换的新版）及存档。测试在独立目录打包输入框插件，覆盖单包、多包、取消、回退及恢复，以测试进程代替 Desktop 生命周期，模拟最终重开，不退出用户的 DSH。
+- 仅改队列时选择对应测试，例如 `& $python -I -B .\scripts\test_local_updates.py BatchTests.test_only_stage_executes_functional_checks`。`BatchTests` 需要两款插件的候选或正式包和存档；`ReviewTests` 在测试目录按需打包源码，原生和核心服务用例需先有相应构建产物。日常插件同步不运行队列套件。
 
 ### 5. 停用与卸载
 

@@ -111,6 +111,10 @@ async function verify() {
       if (!workspace.sessionIds.includes(id)) await workspace.attachSession(id);
       assert.ok(workspace.sessionIds.includes(id));
       assert.deepEqual(await ctx.schedule.checkSessionDeletion([id]), []);
+      if (process.argv[3] === '--quick') {
+        console.log('PASS: all five providers mounted together, owner status ready, workspace and JSONL session visible, Schedule barrier clear.');
+        return;
+      }
       const stops = [], removed = [];
       ctx.on('workspace/session-stop', async ({ sessionIds }) => {
         stops.push([...sessionIds]);

@@ -125,8 +125,9 @@ def registered_bundles(path):
     for name, spec in bundles.items():
         require(re.fullmatch(r'(?:@[a-z0-9][a-z0-9_-]*/)?[a-z0-9][a-z0-9_-]*', name)
                 and not Path(name).is_reserved(), f'Unsafe local package name: {name}')
-        require(isinstance(spec, dict) and set(spec) <= {'entries', 'reviewedDsh'}
+        require(isinstance(spec, dict) and set(spec) <= {'entries', 'reviewedDsh', 'confidence'}
                 and isinstance(spec.get('entries'), dict) and spec['entries'], f'Invalid entries: {name}')
+        require(spec.get('confidence', 'low') in ('low', 'medium', 'high'), f'Invalid confidence: {name}')
         for row, key in spec['entries'].items():
             require(row and row not in row_ids and isinstance(key, str) and re.fullmatch(r'\.(?:/[a-zA-Z0-9_-]+)*', key),
                     f'Invalid or duplicate Host entry: {name} / {row}')
@@ -171,7 +172,7 @@ class Publisher:
         require(re.fullmatch(r'\d+\.\d+\.\d+', plan['old']), 'Invalid backup version')
         return self.base / (self.name + '.backup-' + plan['old'])
 
-    def inspect(self, version=None, sha=None):
+    def inspect(self, version=None, sha=None, *, changes=None):
         physical(self.base)
         physical(self.current.parent)
         require(self.link.resolve(strict=True) == self.current, 'Desktop link changed')
@@ -191,6 +192,8 @@ class Publisher:
                         f'Unexpected archive entry: {entry.name}')
                 expected[key] = hashlib.sha256(bundle.extractfile(entry).read()).hexdigest()
         require(after == expected, 'Candidate does not match the verified archive')
+        if changes is not None:
+            changes.extend(sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k)))
         plan = dict(old=old, new=new, sha256=actual, before=digest(before), after=digest(after))
         require(not os.path.lexists(self.backup(plan)), 'Existing backup: ' + str(self.backup(plan)))
         return plan
@@ -199,11 +202,14 @@ class Publisher:
         current = self.inspect(plan['new'], plan['sha256'])
         require(all(plan[k] == value for k, value in current.items()), 'Release changed since preflight')
 
-    def smoke(self):
+    def smoke(self, *, quick=False):
         physical(self.next / 'scripts/smoke-linked.mjs')
         env = dict(os.environ, ELECTRON_RUN_AS_NODE='1',
                    DSH_INSTALL_DIR=str(EXE.parent / 'resources/app.asar/dsh/node_modules/@deepseek-ai/dsh'))
-        result = subprocess.run([EXE, '--expose-internals', self.next / 'scripts/smoke-linked.mjs', self.next],
+        args = [EXE, '--expose-internals', self.next / 'scripts/smoke-linked.mjs', self.next]
+        if quick:
+            args.append('--quick')
+        result = subprocess.run(args,
                                 cwd=self.root, env=env, stdin=subprocess.DEVNULL, capture_output=True,
                                 encoding='utf-8', errors='replace', creationflags=subprocess.CREATE_NO_WINDOW,
                                 timeout=100)

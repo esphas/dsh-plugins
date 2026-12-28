@@ -24,19 +24,13 @@ Object.assign(process.env, { DSH_HOME: home, DSH_PROFILE: 'fixture', DSH_PROFILE
 async function verify() {
   const { loadProfileDirectory, createRuntimeResolution, PluginPackages, getDshRuntimeVersion, evaluatePluginCompatibility } = installed('@deepseek-ai/dsh-app-boot')
   const { Context } = installed('@deepseek-ai/cordis')
-  const approved = ['0.4.0-rc.1']
   const current = getDshRuntimeVersion()
-  assert.ok(approved.includes(current), `Unaudited DSH runtime ${current}`)
-  assert.equal(manifest.engines.dsh, approved.map(v => '=' + v).join(' || '))
+  assert.equal(evaluatePluginCompatibility(manifest, {}, current), undefined)
+  assert.equal(evaluatePluginCompatibility({ ...manifest, engines: {} }, {}, current), undefined)
   for (const pkg of ['@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-typert-protocol', '@deepseek-ai/cordis']) {
     const version = installed(`${pkg}/package.json`).version
     assert.equal(manifest.peerDependenciesMeta[pkg].optional, true)
-    assert.equal(manifest.peerDependencies[pkg], pkg === '@deepseek-ai/cordis' ? version : `=${current}`)
     if (pkg !== '@deepseek-ai/cordis') assert.equal(version, current, `Mixed ${pkg} and runtime`)
-  }
-  for (const v of approved) assert.equal(evaluatePluginCompatibility(manifest, {}, v), undefined)
-  for (const v of ['0.3.0-rc.5', '0.3.0', '0.4.0-alpha.3', '0.4.0-rc.2', '0.4.0']) {
-    assert.ok(evaluatePluginCompatibility(manifest, {}, v), `Unexpected admission: ${v}`)
   }
   const profile = loadProfileDirectory('dsh', dir, anchor, { userLayer: false })
   assert.deepEqual(profile.skippedBundles, [])
@@ -90,6 +84,14 @@ async function verify() {
         return results[0].result
       }
       const run = (command, extra = {}) => call('desktop_exec', { description: 'Test private desktop integration', command, timeoutMs: 10000, ...extra })
+      const probe = 'Write-Output "隔离=$env:MULTIVERSE_DESKTOP"; Write-Output $PWD.Path; exit 31'
+      const result = await run(probe)
+      assert.equal(result.isError, false, JSON.stringify(result))
+      assert.match(result.value, /隔离=Multiverse-[a-f0-9]{32}/)
+      assert.ok(result.value.includes(cwd), result.value)
+      assert.match(result.value, /\[exit code: 31\]/)
+      console.log('PASS: packaged Host, native Agent -> desktop_exec -> DSH pwsh -> private desktop, cwd, UTF-8 and exit code')
+      if (process.argv[3] === '--quick') return
       const shell = (command, extra = {}) => call('pwsh', { description: 'Test session routing', command, ...extra })
       const marker = 'Write-Output "identity=$env:MULTIVERSE_DESKTOP"'
       assert.equal((await shell(marker)).value.stdout.text.trim(), 'identity=')
@@ -108,13 +110,6 @@ async function verify() {
       await nestedGuard()
       assert.deepEqual((await control()).runs, [])
       console.log('PASS: owner control, session default, typed pwsh result, timeout promotion and nested guard')
-      const probe = 'Write-Output "隔离=$env:MULTIVERSE_DESKTOP"; Write-Output $PWD.Path; exit 31'
-      const result = await run(probe)
-      assert.equal(result.isError, false, JSON.stringify(result))
-      assert.match(result.value, /隔离=Multiverse-[a-f0-9]{32}/)
-      assert.ok(result.value.includes(cwd), result.value)
-      assert.match(result.value, /\[exit code: 31\]/)
-      console.log('PASS: packaged Host, native Agent -> desktop_exec -> DSH pwsh -> private desktop, cwd, UTF-8 and exit code')
       await copyFile(new URL('../test/WindowProbe.cs', import.meta.url), join(cwd, 'WindowProbe.cs'))
       const graphics = await run('& "$env:windir\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe" /nologo /platform:x64 /out:probe.exe WindowProbe.cs; if ($LASTEXITCODE) { exit 1 }; $p = Start-Process .\\probe.exe -NoNewWindow -Wait -PassThru; exit $p.ExitCode')
       assert.match(graphics.value ?? JSON.stringify(graphics), /PASS popup and 12 frames/)

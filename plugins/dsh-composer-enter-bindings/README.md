@@ -4,11 +4,13 @@ A small DeepSeek Harness plugin that makes the conversation composer's Enter beh
 
 ## Local development
 
-Link the absolute path of `.local-releases/dsh-composer-enter-bindings/` once, not the source tree. Develop in `plugins/dsh-composer-enter-bindings/`. No compilation is needed. For a release, increment the version, run `node --test`, then `pnpm pack`.
+Link the absolute path of `.local-releases/dsh-composer-enter-bindings/` once, not the source tree. Develop in `plugins/dsh-composer-enter-bindings/`. No compilation is needed. For a release, increment the version and run `pnpm pack`. Only run a relevant source test during development if the queue check will not cover it.
 
-Use the [repository update queue](../../README.md#4-windows-desktop-按需重启更新) for every Windows Desktop update, including a single shortcut change. The Agent checks the archive and stages its `package/` contents in `.local-releases/dsh-composer-enter-bindings.next`. The packaged [smoke test](scripts/smoke-linked.mjs) checks key mapping and client behavior. The shared validator checks the `composer-enter-bindings` Host entry using a temporary linked profile. `engines.dsh` accepts only `0.3.0-rc.5` and `0.4.0-rc.1`; check the target against the [registry](../../scripts/local-bundles.json) before staging.
+**High compatibility confidence**: public settings slots and keyboard events, no replacement services. `engines.dsh` keeps `0.3.0-rc.5` and anticipates the 0.4.x line from `0.4.0-rc.1`. For a new target, check the affected slot or gesture directly; no repack if already admitted and working. Extend the range and bump the package only when needed.
 
-After reopening, verify the linked version, active Host row, General settings row and saved `enterMode`. Check the mode table below with an isolated draft; avoid submitting a real message or changing the user's preferences. Do not reinstall or replace the directory by hand. To remove the bundle, uninstall `dsh-composer-enter-bindings` by name with permission, leaving the source directory intact.
+Use the [repository update queue](../../README.md#4-windows-desktop-按需重启更新) with `.local-releases/dsh-composer-enter-bindings.next`. The shared validator imports the Host entry and checks Config when affected. Local keyboard or compatibility changes run the packaged [smoke test](scripts/smoke-linked.mjs) once. For upstream sync, do not repeat developer tests; mark text-only edits as `metadata` even inside `client.js`.
+
+After reopening, verify the linked version and active Host row. Check only the changed setting, saved `enterMode` or gesture, using an isolated draft without submitting a message or changing preferences. Do not reinstall or replace the directory by hand. To remove the bundle, uninstall `dsh-composer-enter-bindings` by name with permission, leaving the source directory intact.
 
 ## Modes
 

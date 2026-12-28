@@ -2,7 +2,7 @@
 
 在会话菜单中选择红色 **删除**，确认一次后，永久删除该会话及其所属本地子代理。正在运行或已加载的会话会先取消活动、等待资源完整释放，再删除日志；不要求先归档。
 
-**0.3.1 仅支持 DSH `0.4.0-rc.1` 的默认 JSONL 后端。** 本插件替换 AgentLoop、JSONL 持久化和 Schedule 三个核心服务，不适用于改用 SQLite 会话后端的配置。
+**0.3.2 仍仅支持 DSH `0.4.0-rc.1` 的默认 JSONL 后端。** 本插件替换 AgentLoop、JSONL 持久化和 Schedule 三个核心服务，不适用于改用 SQLite 会话后端的配置。
 
 ## 使用
 
@@ -80,11 +80,11 @@
 & "$env:LOCALAPPDATA\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add 'link:E:\dsh-plugins\.local-releases\dsh-session-delete'
 ```
 
-**日常更新走[仓库统一队列](../../README.md#4-windows-desktop-按需重启更新)。** 按下方步骤构建并测试，保留已核验的同版本存档，将完整候选放到 `.local-releases/dsh-session-delete.next`。Agent 按授权安排离线复验、备份和切换。单独更新也不执行旧单包发布器，不重新安装，不热切换核心服务。不要启用有链接故障的 0.2.1。
+**日常更新走[仓库统一队列](../../README.md#4-windows-desktop-按需重启更新)。** 按下方步骤构建并选测，保留同版本存档，将完整候选放到 `.local-releases/dsh-session-delete.next`。入队时验证一次，离线只复核身份和摘要、备份并切换。不执行旧单包发布器，不重新安装，不热切换核心服务。不要启用有链接故障的 0.2.1。
 
-重开后对照本批回执和固定链接，确认五个 Host 入口均为 `active`、原工作区和会话可见、客户端菜单及 `session-deletion.confirm` 已加载。不要用真实用户会话做删除测试。与 Multiverse 同批时，还要核对联合验收中替代 AgentLoop 的 `desktop_exec` 调用结果。
+重开后确认五个 Host 入口均为 `active`。工作区或存储改动看原工作区和会话是否可见；菜单或确认框改动看 `session-deletion.confirm`，只打开并取消。不要用真实用户会话做删除测试。只有替代 AgentLoop 与桌面工具的交互改变才选联合测试，不因与 Multiverse 同批而触发。
 
-0.3.1 重开验收：刷新页面，普通会话打开确认框后取消，确认没有产生请求或修改归档。仅在隔离测试环境使用专门新建的可丢弃会话，验证连续提交、另一页面的进度通知、调度阻断后的重试和忽略、刷新重连、成功后工作区不再显示该会话且仅在原主视图仍指向被删目标时切换。深浅主题下检查提示、折叠、键盘焦点、关闭及重新打开。不要以源码测试替代实际挂载检查。
+仅在隔离环境用可丢弃会话选测受影响流程，例如调度阻断后的重试、连续提交、跨页面通知或删除后的工作区清理。不把这些场景作为每次重开验收清单。
 
 **卸载**：完全退出后，用同一官方 CLI 执行 `plugin --profile desktop remove dsh-session-delete`。确认没有其他 profile 引用后，才可清理发布副本。
 
@@ -128,7 +128,7 @@
 
 1. 查阅升级指南，复核 Agent、持久化、调度、网关和客户端接口。若上游实现改变，先审查差异并适配；`pin-upstream.mjs` 仅在 `.build` 生成待审阅指纹，不会替换正式指纹。不同指纹的版本不能直接共用这一组适配。
 2. 在开发分支编辑[兼容性声明](<adapters/compatibility.js>)，执行 `& $node .\scripts\sync-compat.mjs`，同步包清单、共享依赖、双语说明及客户端镜像。构建不会自动批准新版本。
-3. 在目标版本运行下方回归。只有所有检查和独立链接测试均通过才可发布。完整自动回归可用 PowerShell 7 执行 `& .\scripts\verify-release.ps1 -Node $node -Candidate $candidate`，省略 `-Candidate` 只验证构建和源码，不代表打包验收通过。
+3. **低兼容信心不等于每次全测。** 纯上游同步保留本机指纹和构建检查，不重复开发机回归。队列对上游或非 Host 改动用 `--quick`，五服务就绪、会话和工作区可见、调度检查成功即结束；本地 Host 变动才继续验证临时删除。按改动选择 `smoke-storage`、`smoke-host`、`smoke-client`、`smoke-lifecycle` 或具体单测。只有确实影响整个插件时才用 `verify-release.ps1`。
 
 开发依赖固定版本的 esbuild，以及仅用于真实客户端注册集成测试的 React 19.3.1；测试不会渲染或模拟浏览器界面。使用 `load_workspace_dependencies` 提供的 Node/pnpm；不要改全局 PATH。
 
@@ -137,13 +137,12 @@
 ```powershell
 # $node 和 $pnpm 分别设为 load_workspace_dependencies 返回的绝对路径。
 & $node $pnpm install --frozen-lockfile --ignore-scripts
-& .\scripts\verify-release.ps1 -Node $node
-
+& .\scripts\electron.ps1 -Script "$PWD\scripts\prepare-upstream.mjs"
+if ($LASTEXITCODE) { throw 'prepare failed' }
+& $node .\scripts\build.mjs
+if ($LASTEXITCODE) { throw 'build failed' }
 & $node $pnpm pack
-
-# 将打好的包解压到一个新的临时目录，$candidate 指向其中直接包含 package.json 的目录。
-# 这里不能使用 installed-resolver.mjs。需在一个新的 Desktop Electron 进程中执行：
-& .\scripts\electron.ps1 -Script '--expose-internals' -ScriptArgs @("$candidate\scripts\smoke-linked.mjs", $candidate)
+# 将存档解包到全新候选目录。链接测试由 stage 按范围执行，不在这里重复。
 ```
 
 非 ASAR 安装可使用 Node 直接执行 [源码准备脚本](<scripts/prepare-upstream.mjs>)，仍需正确设置 `DSH_INSTALL_DIR`。
@@ -161,7 +160,7 @@
 - [客户端](<client.js>)与[可独立测试的状态模型](<client-model.js>)
 - [测试入口](<scripts/test.mjs>)、[原生生命周期验证](<scripts/smoke-lifecycle.mjs>)
 
-客户端已经过独立静态 UI/UX 审查及状态机测试。实际 GUI 中的深浅主题、焦点恢复、快捷键隔离和多页面交互仍需要在安装后人工验证；隔离集成测试不等于已验证生产 GUI。
+仅当涉及对应界面变动时，才补验实际 GUI 的主题、焦点、快捷键隔离或多页面交互；隔离集成测试不等于已验证生产 GUI。
 
 ## License
 

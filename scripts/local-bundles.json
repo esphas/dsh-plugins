@@ -1,5 +1,6 @@
 {
   "dsh-session-delete": {
+    "confidence": "low",
     "entries": {
       "session-deletion-runtime": "./runtime",
       "session-deletion-persistence": "./persistence",
@@ -9,9 +10,11 @@
     }
   },
   "multiverse": {
+    "confidence": "medium",
     "entries": { "multiverse": "." }
   },
   "dsh-composer-enter-bindings": {
+    "confidence": "high",
     "entries": { "composer-enter-bindings": "." }
   }
 }

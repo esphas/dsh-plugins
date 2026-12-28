@@ -14,7 +14,7 @@ const home = await mkdtemp(join(temp, 'dsh-local-links-'))
 const dir = join(home, 'profiles', 'fixture')
 Object.assign(process.env, { DSH_HOME: home, DSH_PROFILE_DIR: dir, DSH_PROFILE: 'fixture' })
 try {
-  const { loadProfileDirectory, createRuntimeResolution, PluginPackages, getDshRuntimeVersion } = installed('@deepseek-ai/dsh-app-boot')
+  const { loadProfileDirectory, createRuntimeResolution, PluginPackages, getDshRuntimeVersion, evaluatePluginCompatibility } = installed('@deepseek-ai/dsh-app-boot')
   const { Context } = installed('@deepseek-ai/cordis')
   const version = getDshRuntimeVersion()
   assert.equal(version, process.argv[2], 'Desktop changed since review')
@@ -22,14 +22,19 @@ try {
   const expectedRows = []
   const deps = {}
   await mkdir(join(dir, 'node_modules'), { recursive: true })
+  const checks = JSON.parse(process.env.DSH_LOCAL_CHECKS ?? '{}')
   for (const path of process.argv.slice(3)) {
     const root = await realpath(path)
     const pkg = installed(join(root, 'package.json'))
     assert.ok(Object.hasOwn(registry, pkg.name) && !Object.hasOwn(deps, pkg.name), `Unknown or repeated bundle: ${pkg.name}`)
     const spec = registry[pkg.name]
-    const approved = pkg.engines?.dsh === undefined ? spec.reviewedDsh ?? []
-      : pkg.engines.dsh.split('||').map(v => v.trim().replace(/^=/, ''))
-    assert.ok(approved.includes(version) && approved.every(v => /^\d+\.\d+\.\d+(-[\w.-]+)?$/.test(v)))
+    assert.equal(evaluatePluginCompatibility(pkg, {}, version), undefined, `DSH refused ${pkg.name}`)
+    if (pkg.engines?.dsh === undefined) {
+      assert.ok(spec.reviewedDsh?.includes(version), `Missing reviewed DSH for ${pkg.name}`)
+    } else if ((spec.confidence ?? 'low') === 'low' || pkg.name === 'dsh-session-delete') {
+      const approved = pkg.engines.dsh.split('||').map(v => v.trim().replace(/^=/, ''))
+      assert.ok(approved.includes(version) && approved.every(v => /^\d+\.\d+\.\d+(-[\w.-]+)?$/.test(v)))
+    }
     deps[pkg.name] = `link:${root}`
     const link = join(dir, 'node_modules', pkg.name)
     await mkdir(dirname(link), { recursive: true })
@@ -65,12 +70,15 @@ try {
       plugins.set(name, mod.default ?? mod)
     }
     const composer = plugins.get('dsh-composer-enter-bindings')
-    if (composer) {
+    if (composer && ['host', 'both', 'compat'].includes(checks.packages?.['dsh-composer-enter-bindings']?.scope)) {
       assert.equal(composer.Config({}).enterMode.get(), 'send')
       assert.equal(composer.Config({ enterMode: 'newline' }).enterMode.get(), 'newline')
       await ctx.plugin(composer)
     }
-    if (plugins.has('dsh-session-delete') && plugins.has('multiverse')) await combined(ctx, plugins)
+    if (checks.integration) {
+      assert.ok(plugins.has('dsh-session-delete') && plugins.has('multiverse'))
+      await combined(ctx, plugins)
+    }
     console.log(`PASS: DSH ${version}, ${entries.size} linked entries: ${bundles.join(', ')}`)
   } finally { await ctx.fiber.dispose() }
 } finally {

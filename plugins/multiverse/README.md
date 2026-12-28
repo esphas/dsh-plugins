@@ -76,19 +76,12 @@ exit $p.ExitCode
 
 在本目录用 Windows PowerShell 7，安装 Node 22、pnpm，并使用系统 .NET Framework x64 编译器。链接验收需要 DSH Desktop 的 `DSH_NODE_EXECUTABLE` 和 `DSH_INSTALL_DIR`。
 
-```powershell
-./scripts/build.ps1
-node --test test/*.test.mjs
-node --check client.js
-./scripts/candidate.ps1
-```
+**中等兼容信心。** 0.3.3 的 `engines.dsh` 和 DSH 共享依赖覆盖 `>=0.4.0-rc.1 <0.4.1-0`，即本轮后续 RC 和正式版。工具、网关、任务和原生进程比纯界面更依赖本机。换宿主只核对实际变化的接口；先直接试一次 `desktop_exec`，不用把未来版本写成负例或重复维护版本白名单。
 
-测试用自有 WinForms 窗口、弹窗和 WGL 像素回读，不运行 Showcase。候选脚本创建独立 `dist/candidate-*/package/` 和存档，使用当前 DSH 官方解析器、临时 `link:` profile、两名 Agent、真实 Shell 和一次性测试工作区验证工具及权限。不会切换实际 profile。使用 DSH 捆绑工具链时可传 `-Node <node.exe> -Pnpm <pnpm.mjs>`。包内自带 `scripts/smoke-linked.mjs`、`test/WindowProbe.cs` 和 `test/PreviewProbe.cs`，用于离线复验，包括通过 DSH 网关读取预览、验证图像颜色与跨会话拒绝。
+`./scripts/candidate.ps1 -Node $node -Pnpm $pnpm` 默认只构建、打包并解包到独立 `dist/candidate-*/package/`，不表示验收通过。仅同步上游不重跑开发机套件。只改界面时按源码显式标 `client`，不要因重新编译导致 EXE 摘要不同而加测 Runner。改预览、会话路由或原生进程时分别选 `test/preview.test.mjs`、`test/session.test.mjs` 或 `test/runner.test.mjs` 中相关用例。入队的 `quick` 只验一次原生工具调用、目录、编码和退出码。只有改动确实横跨图形、网关、后台任务与沙箱时才选 `-FullSmoke` 做完整集成验证，不作为每次打包的前置步骤。
 
 正式目录固定为 `E:\dsh-plugins\.local-releases\multiverse`。首次安装须经授权、核对 profile 与已有来源，将已验证的 `package/` 内全部文件放入该固定目录，用插件管理器添加该目录一次并核对 `link:`。不直链源码或候选目录。
 
-单包和多包更新都走[仓库统一队列](../../README.md#4-windows-desktop-按需重启更新)。Agent 将通过验收的同一份存档置于 `plugins/multiverse/multiverse-<版本>.tgz`，将其中 `package/` 的全部内容原样放入 `.local-releases/multiverse.next`，核验版本和 SHA-256 后按授权入队。不要重新安装、覆盖运行中的目录或改动启动入口。先结束已提交的测试任务，完全退出后才可备份、切换或回退。重开后核对版本及 `multiverse` 入口，在新会话实际调用 `desktop_exec`，确认 `MULTIVERSE_DESKTOP` 标识、工作目录和测试进程退出状态；入队和目录切换都不代表已经加载。
+单包和多包更新都走[仓库统一队列](../../README.md#4-windows-desktop-按需重启更新)。Agent 将同一份存档置于 `plugins/multiverse/multiverse-<版本>.tgz`，将其中 `package/` 的全部内容原样放入 `.local-releases/multiverse.next`，核验版本和 SHA-256 后按授权入队。不要重新安装、覆盖运行中的目录或改动启动入口。先结束已提交的测试任务，完全退出后才可备份、切换或回退。重开后核对版本及 `multiverse` 入口；仅需验证真实环境派发时，在新会话调用一次 `desktop_exec`，核实 `MULTIVERSE_DESKTOP`、目录和退出状态。
 
-重开后刷新现有页面，核对显示器图标的「隔离桌面」气泡、键盘聚焦和 Esc 收起提示。打开「任务管理」后再点击图标，确认右侧新增独立标签、重复点击不在同一分栏新增副本，明暗主题及窄栏下文字和按钮可读。用两个新会话核对仅开启的一侧 `pwsh` 返回私有标识；运行时按任务描述点「查看」，确认画面变化、停止查看不终止任务、切换标签或会话无旧帧、取消后列表清空。关闭开关后再核对普通 `pwsh`。测试按钮前不要运行可能弹窗的普通命令。
-
-0.3.2 仅支持 DSH `0.4.0-rc.1`，使用 Cordis `4.3.0` 的 `remote:multiverse` 关联服务键。任务转入后台（`detached`）后仍可预览。升级时同步核对 `engines.dsh`、共享依赖和官方兼容性判定，未审核宿主不发布。
+界面验收按改动选一项：入口或标签看打开与去重；开关路由看两会话互不串用；预览看 `detached` 后继续查看、切换无旧帧或取消后的清理。不要因为只改气泡文案就要求用户运行桌面任务。

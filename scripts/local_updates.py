@@ -43,11 +43,59 @@ def validator(root):
 
 
 def plan_digest(data):
-    return digest([data[k] for k in ('id', 'profile', 'runtime', 'install', 'validator', 'items')])
+    # Keep completed receipts written before scoped reviews readable.
+    fields = [data[k] for k in ('id', 'profile', 'runtime', 'install', 'validator', 'items')]
+    if 'checks' in data:
+        fields.append(data['checks'])
+    return digest(fields)
 
 
-def linked_check(root, pubs, runtime):
+def infer_scope(pub, changes):
+    """Compare shipped files with the actual release, not merely HEAD~1."""
+    areas = set()
+    for path in changes:
+        if path == 'package.json':
+            old, new = (read(folder / path) for folder in (pub.current, pub.next))
+            keys = {k for k in old.keys() | new.keys() if old.get(k) != new.get(k)}
+            keys -= {'version', 'description', 'license', 'scripts', 'files', 'devDependencies'}
+            if keys:
+                areas.add('compat' if keys <= {'engines', 'peerDependencies', 'peerDependenciesMeta'} else 'host')
+        elif path.startswith(('test/', 'docs/', 'locale/')) or path.endswith(('.md', '.map')) or path in ('NOTICE', 'icon.svg'):
+            continue
+        elif path.startswith(('scripts/smoke-', 'scripts/test-')):
+            continue
+        elif path == 'client.js' or path.startswith(('client-', 'client/')):
+            areas.add('client')
+        else:
+            areas.add('host')
+    if 'client' in areas and len(areas) > 1:
+        return 'both'
+    return next((area for area in ('host', 'compat', 'client') if area in areas), 'metadata')
+
+
+def review_plan(name, source, scope, integration=False):
+    require(source in ('upstream', 'local'), f'Unknown source: {source}')
+    require(scope in ('metadata', 'compat', 'client', 'host', 'both'), f'Unknown scope: {scope}')
+    confidence = BUNDLES[name].get('confidence', 'low')
+    host = scope in ('host', 'both', 'compat')
+    smoke = 'link'
+    if name == 'dsh-session-delete':
+        # Even a UI-only release ships replacement providers. Exercise their
+        # startup once, but don't submit a deletion for unrelated changes.
+        smoke = 'package' if host and source == 'local' else 'quick'
+    elif name == 'multiverse':
+        if host and not integration and (source == 'local' or scope == 'compat'):
+            smoke = 'quick'
+    elif name == 'dsh-composer-enter-bindings' and scope == 'host':
+        smoke = 'link'  # The packaged tests exercise client key events, not Config.
+    elif scope != 'metadata' and (source == 'local' or scope == 'compat' or confidence == 'low'):
+        smoke = 'package'
+    return dict(source=source, scope=scope, confidence=confidence, smoke=smoke)
+
+
+def linked_check(root, pubs, runtime, *, checks=None):
     env = dict(os.environ, ELECTRON_RUN_AS_NODE='1', DSH_INSTALL_DIR=str(ANCHOR))
+    env['DSH_LOCAL_CHECKS'] = json.dumps(checks or {})
     result = subprocess.run([EXE, '--expose-internals', root / 'scripts/check-local-links.mjs', runtime,
                              *(p.next for p in pubs)], env=env, cwd=root, stdin=subprocess.DEVNULL,
                             capture_output=True, encoding='utf-8', errors='replace', timeout=45,
@@ -115,42 +163,47 @@ class Queue:
         for pub, item in self.pairs(data):
             pub.verify(item)
 
-    def smoke(self, data, guard, progress=None):
+    def smoke(self, data):
         self.verify(data)
         logs = []
-        for pub, item in self.pairs(data):
-            guard()
-            pub.verify(item)
-            if progress:
-                progress('checking:' + pub.name)
-            logs.append(pub.smoke())
-        guard()
-        self.verify(data)
-        if progress:
-            progress('checking:linked-profile')
-        logs.append(linked_check(self.root, [p for p, _ in self.pairs(data)], data['runtime']))
-        guard()
+        checks = data['checks']
+        for pub, _ in self.pairs(data):
+            mode = checks['packages'][pub.name]['smoke']
+            if mode != 'link':
+                logs.append(pub.smoke(quick=mode == 'quick'))
+        logs.append(linked_check(self.root, [p for p, _ in self.pairs(data)], data['runtime'], checks=checks))
         self.verify(data)
         return logs
 
-    def stage(self, pins, runtime):
+    def stage(self, pins, runtime, *, reviews=None, integration=False):
         with self.lock():
             if self.file.exists():
                 old = self.load()
                 require(old['state'] in FINAL, 'Unfinished batch; inspect status first')
                 atomic_record(self.folder / (old['id'] + '.json'), old)
             require(pins and set(pins) <= set(ALLOWED), 'Select a supported plugin')
+            reviews = reviews or {}
+            require(set(reviews) <= set(pins), 'Review must refer to a selected package')
+            require(not integration or {'multiverse', 'dsh-session-delete'} <= set(pins),
+                    'Integration requires both Multiverse and Session Delete in this batch')
             require(re.fullmatch(r'\d+\.\d+\.\d+(-[\w.-]+)?', runtime), 'Pin an exact Desktop version')
             items = {}
+            checks = dict(integration=integration, packages={})
             for name, (version, sha) in pins.items():
                 require(re.fullmatch('[0-9a-fA-F]{64}', sha), 'Pin the reviewed archive SHA-256')
-                items[name] = self.pubs[name].inspect(version, sha)
+                pub = self.pubs[name]
+                changes = []
+                items[name] = pub.inspect(version, sha, changes=changes)
+                source, scope = reviews.get(name, ('local', 'auto'))
+                if scope == 'auto':
+                    scope = infer_scope(pub, changes)
+                checks['packages'][name] = review_plan(name, source, scope, integration)
             txid = uuid.uuid4().hex
             install = installation()
             data = dict(schema=1, id=txid, profile=str(self.profile), items=items, runtime=runtime, install=install,
-                        validator=validator(self.root), created=utc(time.time()))
+                        validator=validator(self.root), checks=checks, created=utc(time.time()))
             data['plan'] = plan_digest(data)
-            logs = self.smoke(data, lambda: None)
+            logs = self.smoke(data)
             self.write(data, 'pending', preflight=logs)
             return data
 
@@ -202,6 +255,8 @@ class Queue:
 
     def diagnose(self):
         report = self.installed_compatibility()
+        for name, package in report['packages'].items():
+            package['confidence'] = BUNDLES[name].get('confidence', 'low')
         state = self.status()
         report['queue'] = {k: state[k] for k in ('state', 'id', 'locked', 'detail') if k in state}
         if 'items' in state:
@@ -251,7 +306,9 @@ class Queue:
         try:
             guard()
             self.write(data, 'verifying')
-            logs = self.smoke(data, guard, lambda name: self.write(data, 'verifying', event=name))
+            # Functional checks already passed at stage. Only publish those exact
+            # artifacts on that installation; don't rerun tests while Desktop is down.
+            self.verify(data)
             require(self.load(data['id'])['plan'] == data['plan'], 'Queue changed')
             guard()
         except desktop.Cancelled as exc:
@@ -260,7 +317,7 @@ class Queue:
         except Exception as exc:
             self.write(data, 'blocked', str(exc))
             raise
-        self.write(data, 'committing', verification=logs)
+        self.write(data, 'committing', verification=['Installation, validator, links and release digests match preflight'])
         try:
             check()  # close the cancellation race as the receipt leaves 'verifying'
         except desktop.Cancelled as exc:
@@ -330,10 +387,6 @@ class Queue:
             request = dict(id=txid, plan=data['plan'], target=desktop.target(), attempt=uuid.uuid4().hex, reopen=reopen)
         env = desktop.user_environment()
         env['DSH_PROFILE_DIR'] = str(self.profile)
-        # Use the same PowerShell resolution as the successful preflight for smoke tests only.
-        for key in list(env):
-            if key.upper() == 'PATH':
-                env[key] = os.environ['PATH']
         child = launch([sys.executable, '-I', '-B', str(Path(__file__).resolve()), 'worker'], request, env)
         return dict(request, pid=child.pid)
 
@@ -377,6 +430,9 @@ def main():
     stage = actions.add_parser('stage')
     stage.add_argument('--runtime', required=True)
     stage.add_argument('--package', nargs=3, action='append', required=True, metavar=('NAME', 'VERSION', 'SHA256'))
+    stage.add_argument('--review', nargs=3, action='append', default=[], metavar=('NAME', 'SOURCE', 'SCOPE'),
+                       help='per package: local (default) or upstream; auto (default), metadata, compat, client, host, both')
+    stage.add_argument('--integration', action='store_true', help='exercise desktop_exec on replacement AgentLoop')
     for name in ('arm', 'cancel', 'recover', 'confirm', 'supersede'):
         command = actions.add_parser(name)
         command.add_argument('id')
@@ -395,7 +451,9 @@ def main():
     if args.mode == 'stage':
         pins = {name: (version, sha) for name, version, sha in args.package}
         require(len(pins) == len(args.package), 'Duplicate package')
-        result = queue.stage(pins, args.runtime)
+        reviews = {name: (source, scope) for name, source, scope in args.review}
+        require(len(reviews) == len(args.review), 'Duplicate review')
+        result = queue.stage(pins, args.runtime, reviews=reviews, integration=args.integration)
     elif args.mode == 'status':
         result = queue.status()
     elif args.mode == 'diagnose':
