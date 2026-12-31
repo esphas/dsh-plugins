@@ -1,6 +1,6 @@
 // One audited source set (upstream-hashes.json) for every release in this list.
 // Never infer approval from the installed version or a successful hash comparison.
-export const supportedDsh = Object.freeze(['0.4.0-rc.1']);
+export const supportedDsh = Object.freeze(['0.4.0-rc.1', '0.4.0-rc.2']);
 export const providers = Object.freeze(['dsh-agent-loop', 'dsh-session-persistence-jsonl', 'dsh-schedule']);
 export const auditedServices = Object.freeze([...providers, 'dsh-workspace']);
 export const fixedPeers = Object.freeze({

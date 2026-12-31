@@ -7,7 +7,7 @@ import { checkHashes } from '../scripts/check-upstream.mjs';
 test('loader gate and peer declarations agree with the audited release list', () => {
   assertManifest(manifest);
   assert.equal(manifest.engines.dsh, supportedDsh.map(v => '=' + v).join(' || '));
-  assert.deepEqual(supportedDsh, ['0.4.0-rc.1']);
+  assert.deepEqual(supportedDsh, ['0.4.0-rc.1', '0.4.0-rc.2']);
   for (const version of supportedDsh) {
     assert.equal(expectedPeer('@deepseek-ai/dsh-session', version), version);
     assert.equal(expectedPeer('@deepseek-ai/cordis', version), fixedPeers['@deepseek-ai/cordis']);
@@ -42,7 +42,7 @@ test('only homogeneous audited providers are admitted, even if the loader was by
       }
     }
   }
-  for (const version of ['0.3.0-rc.5', '0.4.0-rc.1+dev', '0.4.0-rc.2', '0.3.0', '0.4.0', undefined]) {
+  for (const version of ['0.3.0-rc.5', '0.4.0-rc.1+dev', '0.4.0-rc.3', '0.3.0', '0.4.0', undefined]) {
     assert.throws(() => assertDsh(version), /Unsupported/);
     assert.throws(() => assertProviders(versions(version)), /Unsupported/);
   }

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Delete sessions",
-    "description": "Delete a conversation and its subagents from the session menu; independent forks are preserved. Supports only DSH 0.4.0-rc.1 and replaces core providers. Fully exit DSH before linking the release directory or replacing its contents. Associated scheduled tasks block deletion and are never modified automatically."
+    "description": "Delete a conversation and its subagents from the session menu; independent forks are preserved. Supports only DSH 0.4.0-rc.1 / 0.4.0-rc.2 and replaces core providers. Fully exit DSH before linking the release directory or replacing its contents. Associated scheduled tasks block deletion and are never modified automatically."
   },
   "delete": "Delete",
   "unavailableMenu": "Delete (view status)",

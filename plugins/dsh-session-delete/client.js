@@ -530,7 +530,7 @@ function createDeletionConnection(io, options = {}) {
     const EN = {
   "meta": {
     "title": "Delete sessions",
-    "description": "Delete a conversation and its subagents from the session menu; independent forks are preserved. Supports only DSH 0.4.0-rc.1 and replaces core providers. Fully exit DSH before linking the release directory or replacing its contents. Associated scheduled tasks block deletion and are never modified automatically."
+    "description": "Delete a conversation and its subagents from the session menu; independent forks are preserved. Supports only DSH 0.4.0-rc.1 / 0.4.0-rc.2 and replaces core providers. Fully exit DSH before linking the release directory or replacing its contents. Associated scheduled tasks block deletion and are never modified automatically."
   },
   "delete": "Delete",
   "unavailableMenu": "Delete (view status)",
@@ -588,7 +588,7 @@ function createDeletionConnection(io, options = {}) {
     const ZH = {
   "meta": {
     "title": "删除会话",
-    "description": "从会话菜单删除对话及其子代理，保留独立 fork。仅支持 DSH 0.4.0-rc.1，会替换核心服务。请完全退出 DSH 后再绑定或更新独立发布目录。存在关联定时任务时拒绝删除，不会自动修改定时任务。"
+    "description": "从会话菜单删除对话及其子代理，保留独立 fork。仅支持 DSH 0.4.0-rc.1 / 0.4.0-rc.2，会替换核心服务。请完全退出 DSH 后再绑定或更新独立发布目录。存在关联定时任务时拒绝删除，不会自动修改定时任务。"
   },
   "delete": "删除",
   "unavailableMenu": "删除（查看状态）",

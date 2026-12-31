@@ -39,7 +39,7 @@ async function verify() {
   assert.deepEqual(info.supportedDsh, supportedDsh);
   assertDsh(info.dshVersion);
   for (const target of supportedDsh) assert.equal(evaluatePluginCompatibility(manifest, {}, target), undefined);
-  for (const target of ['0.3.0-rc.5', '0.4.0-alpha.3', '0.4.0-rc.2', '0.4.0']) {
+  for (const target of ['0.3.0-rc.5', '0.4.0-alpha.3', '0.4.0-rc.3', '0.4.0']) {
     assert.ok(evaluatePluginCompatibility(manifest, {}, target), `Unexpected admission: ${target}`);
   }
   const rows = profile.layers.flatMap(layer => layer.patches.flatMap(patch => patch.insert ?? []));
