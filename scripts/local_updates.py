@@ -64,7 +64,7 @@ def infer_scope(pub, changes):
             continue
         elif path.startswith(('scripts/smoke-', 'scripts/test-')):
             continue
-        elif path == 'client.js' or path.startswith(('client-', 'client/')):
+        elif path in ('client.js', 'dist/client.js') or path.startswith(('client-', 'client/')):
             areas.add('client')
         else:
             areas.add('host')
@@ -73,18 +73,14 @@ def infer_scope(pub, changes):
     return next((area for area in ('host', 'compat', 'client') if area in areas), 'metadata')
 
 
-def review_plan(name, source, scope, integration=False):
+def review_plan(name, source, scope):
     require(source in ('upstream', 'local'), f'Unknown source: {source}')
     require(scope in ('metadata', 'compat', 'client', 'host', 'both'), f'Unknown scope: {scope}')
     confidence = BUNDLES[name].get('confidence', 'low')
     host = scope in ('host', 'both', 'compat')
     smoke = 'link'
-    if name == 'dsh-session-delete':
-        # Even a UI-only release ships replacement providers. Exercise their
-        # startup once, but don't submit a deletion for unrelated changes.
-        smoke = 'package' if host and source == 'local' else 'quick'
-    elif name == 'multiverse':
-        if host and not integration and (source == 'local' or scope == 'compat'):
+    if name == 'multiverse':
+        if host and (source == 'local' or scope == 'compat'):
             smoke = 'quick'
     elif name == 'dsh-composer-enter-bindings' and scope == 'host':
         smoke = 'link'  # The packaged tests exercise client key events, not Config.
@@ -175,7 +171,7 @@ class Queue:
         self.verify(data)
         return logs
 
-    def stage(self, pins, runtime, *, reviews=None, integration=False):
+    def stage(self, pins, runtime, *, reviews=None):
         with self.lock():
             if self.file.exists():
                 old = self.load()
@@ -184,11 +180,9 @@ class Queue:
             require(pins and set(pins) <= set(ALLOWED), 'Select a supported plugin')
             reviews = reviews or {}
             require(set(reviews) <= set(pins), 'Review must refer to a selected package')
-            require(not integration or {'multiverse', 'dsh-session-delete'} <= set(pins),
-                    'Integration requires both Multiverse and Session Delete in this batch')
             require(re.fullmatch(r'\d+\.\d+\.\d+(-[\w.-]+)?', runtime), 'Pin an exact Desktop version')
             items = {}
-            checks = dict(integration=integration, packages={})
+            checks = dict(packages={})
             for name, (version, sha) in pins.items():
                 require(re.fullmatch('[0-9a-fA-F]{64}', sha), 'Pin the reviewed archive SHA-256')
                 pub = self.pubs[name]
@@ -197,7 +191,7 @@ class Queue:
                 source, scope = reviews.get(name, ('local', 'auto'))
                 if scope == 'auto':
                     scope = infer_scope(pub, changes)
-                checks['packages'][name] = review_plan(name, source, scope, integration)
+                checks['packages'][name] = review_plan(name, source, scope)
             txid = uuid.uuid4().hex
             install = installation()
             data = dict(schema=1, id=txid, profile=str(self.profile), items=items, runtime=runtime, install=install,
@@ -446,7 +440,6 @@ def main():
     stage.add_argument('--package', nargs=3, action='append', required=True, metavar=('NAME', 'VERSION', 'SHA256'))
     stage.add_argument('--review', nargs=3, action='append', default=[], metavar=('NAME', 'SOURCE', 'SCOPE'),
                        help='per package: local (default) or upstream; auto (default), metadata, compat, client, host, both')
-    stage.add_argument('--integration', action='store_true', help='exercise desktop_exec on replacement AgentLoop')
     for name in ('arm', 'cancel', 'recover', 'confirm', 'supersede'):
         command = actions.add_parser(name)
         command.add_argument('id')
@@ -467,7 +460,7 @@ def main():
         require(len(pins) == len(args.package), 'Duplicate package')
         reviews = {name: (source, scope) for name, source, scope in args.review}
         require(len(reviews) == len(args.review), 'Duplicate review')
-        result = queue.stage(pins, args.runtime, reviews=reviews, integration=args.integration)
+        result = queue.stage(pins, args.runtime, reviews=reviews)
     elif args.mode == 'status':
         result = queue.status()
     elif args.mode == 'diagnose':

@@ -1,160 +1,49 @@
 {
   "name": "dsh-session-delete",
-  "version": "0.3.3",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Delete a conversation and its local subagents after closing their runtime resources.",
+  "description": "Add DSH's Delete session action to the session menu.",
   "license": "MIT",
-  "engines": {
-    "dsh": "=0.4.0-rc.1 || =0.4.0-rc.2"
-  },
+  "engines": { "dsh": "^0.4.0-rc.1" },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "4.3.0",
-    "@deepseek-ai/dsh-agent": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/dsh-agent-loop": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/dsh-brand": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/dsh-llm": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/dsh-schedule": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/dsh-scope": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/dsh-session": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/dsh-session-format": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/dsh-session-format-catalog": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/dsh-session-format-v3-to-v4": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/dsh-session-persistence": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/dsh-session-persistence-jsonl": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/dsh-session-store": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/dsh-storage-domain": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/dsh-subagent": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/dsh-system-prompt": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/dsh-tools": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/dsh-typert-protocol": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/dsh-util-time": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/dsh-util-values": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/dsh-workspace": "=0.4.0-rc.1 || =0.4.0-rc.2",
-    "@deepseek-ai/node-addon-system": "0.1.2",
-    "@deepseek-ai/schemastery": "3.21.0"
+    "@deepseek-ai/cordis": "^4.3.0",
+    "@deepseek-ai/dsh-api-remote-access": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-typert-protocol": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-typert-registry": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-workspace": "^0.4.0-rc.1"
   },
   "peerDependenciesMeta": {
-    "@deepseek-ai/cordis": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-agent": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-agent-loop": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-brand": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-llm": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-schedule": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-scope": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-session": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-session-format": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-session-format-catalog": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-session-format-v3-to-v4": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-session-persistence": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-session-persistence-jsonl": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-session-store": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-storage-domain": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-subagent": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-system-prompt": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-tools": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-typert-protocol": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-util-time": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-util-values": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-workspace": {
-      "optional": true
-    },
-    "@deepseek-ai/node-addon-system": {
-      "optional": true
-    },
-    "@deepseek-ai/schemastery": {
-      "optional": true
-    }
+    "@deepseek-ai/cordis": { "optional": true },
+    "@deepseek-ai/dsh-api-remote-access": { "optional": true },
+    "@deepseek-ai/dsh-typert-protocol": { "optional": true },
+    "@deepseek-ai/dsh-typert-registry": { "optional": true },
+    "@deepseek-ai/dsh-workspace": { "optional": true }
   },
   "exports": {
-    ".": "./index.js",
-    "./runtime": "./runtime-provider.js",
-    "./agent-loop": "./dist/agent-loop.js",
-    "./persistence": "./dist/persistence.js",
-    "./schedule": "./dist/schedule.js",
-    "./storage-maintenance": "./storage-maintenance.js",
-    "./client": "./client.js",
+    ".": "./dist/index.js",
+    "./client": "./dist/client.js",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
   },
   "files": [
-    "index.js",
-    "runtime-provider.js",
-    "runtime.js",
-    "coordinator.js",
-    "deletion-queue.js",
-    "journal.js",
-    "protocol.js",
-    "storage-maintenance.js",
-    "client.js",
-    "client-model.js",
-    "client-connection.js",
-    "dist",
+    "dist/index.js",
+    "dist/client.js",
     "cordis.patch.yml",
-    "locale",
+    "locale/en.json",
+    "locale/zh.json",
     "icon.svg",
     "README.md",
-    "NOTICE",
-    "host.ts",
-    "adapters",
-    "scripts",
-    "test"
+    "scripts/smoke-linked.mjs"
   ],
   "scripts": {
-    "sync-compat": "node scripts/sync-compat.mjs",
-    "test": "node scripts/test.mjs",
-    "build": "node scripts/build.mjs"
+    "build": "node scripts/build.mjs",
+    "prepack": "node scripts/build.mjs"
   },
-  "devDependencies": {
-    "esbuild": "0.27.3",
-    "react": "19.3.1"
-  },
+  "devDependencies": { "esbuild": "0.27.3" },
   "dsh": {
-    "bundle": {
-      "patch": "./cordis.patch.yml"
-    },
+    "bundle": { "patch": "./cordis.patch.yml" },
     "client": {
       "platform": "web",
       "immediately": true,

@@ -78,6 +78,15 @@ class QueueFixture(unittest.TestCase):
 
 
 class ReviewTests(QueueFixture):
+    def test_session_delete_uses_single_entry_and_scoped_checks(self):
+        name = 'dsh-session-delete'
+        self.assertEqual(u.BUNDLES[name]['entries'], {'session-deletion': '.'})
+        self.assertEqual(u.infer_scope(self.q.pubs[name], ['dist/client.js']), 'client')
+        self.assertEqual(u.review_plan(name, 'upstream', 'both')['smoke'], 'link')
+        self.assertEqual(u.review_plan(name, 'local', 'metadata')['smoke'], 'link')
+        for scope in ('compat', 'host', 'both'):
+            self.assertEqual(u.review_plan(name, 'local', scope)['smoke'], 'package')
+
     def test_diagnose_separates_release_and_checkout(self):
         pub = self.q.pubs[COMPOSER]
         pub.current.mkdir()
@@ -111,26 +120,23 @@ class ReviewTests(QueueFixture):
             smoke.assert_not_called()
             links.assert_called_once()
             self.assertEqual(data['checks']['packages'][COMPOSER]['smoke'], 'link')
-            data['checks']['integration'] = True
+            data['checks']['packages'][COMPOSER]['smoke'] = 'package'
             self.q.write(data, 'pending')
             with self.assertRaisesRegex(RuntimeError, 'Transaction changed'):
                 self.q.load()
 
     def test_quick_candidate_checks(self):
-        # Both quick branches, but merely batching these packages must not start the joint test.
+        # Only the locally reviewed desktop tool needs its quick check.
         self.pack_source('dsh-session-delete')
         self.pack_source('multiverse')
         # The artifact may have been compiled on a different compatible Desktop.
         runtime = self.q.installed_compatibility()['version']
         data = self.q.stage(self.pins, runtime, reviews={'dsh-session-delete': ('upstream', 'auto'),
                                                         'multiverse': ('local', 'compat')})
-        core, desktop, linked = data['preflight']
-        self.assertIn('workspace and JSONL session visible', core)
-        self.assertNotIn('fixture deletion announced', core)
+        desktop, linked = data['preflight']
         self.assertIn('private desktop, cwd', desktop)
         self.assertNotIn('job_kill', desktop)
-        self.assertNotIn('replacement AgentLoop', linked)
-        self.assertIn('6 linked entries', linked)
+        self.assertIn('2 linked entries', linked)
 
     def test_composer_compat(self):
         self.pack_source()
@@ -251,12 +257,12 @@ class BatchTests(QueueFixture):
     def test_only_stage_executes_functional_checks(self):
         with patch.object(u.Publisher, 'smoke', return_value='ok') as smoke, \
                 patch.object(u, 'linked_check', wraps=u.linked_check) as linked, patch.object(d, 'require_closed'):
-            data = self.q.stage(self.pins, self.runtime, integration=True,
+            data = self.q.stage(self.pins, self.runtime,
                                 reviews={'multiverse': ('local', 'host'), 'dsh-session-delete': ('local', 'host')})
             self.q.commit(data, lambda: None)
-            smoke.assert_called_once_with(quick=False)
+            self.assertEqual([call.kwargs['quick'] for call in smoke.call_args_list], [False, True])
             linked.assert_called_once()
-            self.assertIn('desktop_exec on replacement AgentLoop', data['preflight'][-1])
+            self.assertIn('2 linked entries', data['preflight'][-1])
             self.assertEqual(self.q.status()['state'], 'applied')
 
     def test_early_relaunch(self):
@@ -319,7 +325,6 @@ class BatchTests(QueueFixture):
             self.q.pubs['dsh-session-delete'].check_legacy_access()
         log = u.linked_check(self.root, [self.q.pubs[COMPOSER], self.q.pubs['multiverse']], self.runtime)
         self.assertIn('2 linked entries', log)
-        self.assertNotIn('replacement AgentLoop', log)
 
     def test_third_rename_restores_every_plugin(self):
         self.pack_source()

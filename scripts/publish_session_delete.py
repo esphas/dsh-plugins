@@ -209,9 +209,8 @@ class Publisher:
                                 cwd=self.root, env=env, stdin=subprocess.DEVNULL, capture_output=True,
                                 encoding='utf-8', errors='replace', creationflags=subprocess.CREATE_NO_WINDOW,
                                 timeout=100)
-        marker = ('PASS: all five providers mounted together' if self.name == NAME else
-                  f'PASS: linked {self.name}@{release_version(self.next, self.name)}')
-        passed = marker in result.stdout if self.name == NAME else result.stdout.rstrip().splitlines()[-1:] == [marker]
+        marker = f'PASS: linked {self.name}@{release_version(self.next, self.name)}'
+        passed = result.stdout.rstrip().splitlines()[-1:] == [marker]
         require(result.returncode == 0 and passed,
                 'Linked smoke failed: ' + (result.stderr or result.stdout)[-1600:])
         return result.stdout.strip()

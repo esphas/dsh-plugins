@@ -7,7 +7,7 @@
 ```
 plugins/
   dsh-composer-enter-bindings/   输入框 Enter / Ctrl+Enter / Shift+Enter 行为可配置
-  dsh-session-delete/            永久删除会话及其所属本地子代理，先完整关闭资源
+  dsh-session-delete/            会话菜单中的删除入口，调用 DSH 原生 deleteSession
   multiverse/                    在临时 Windows 桌面执行可信的自驱动图形测试
 .local-releases/
   <包名>/                        固定发布目录，直接包含 package.json，不带版本号
@@ -25,8 +25,8 @@ scripts/
 | --- | --- |
 | `package.json` | 包清单，`dsh.bundle` 指向 patch，`dsh.client` 声明浏览器侧加载 |
 | `cordis.patch.yml` | 往 profile 的 loader 树里插入本插件的行 |
-| `index.js` | Host 侧：声明 Config schema 等 |
-| `client.js` | 浏览器侧：实际的 UI 行为 |
+| `index.js` 或 `dist/index.js` | Host 入口，以包清单的 `exports` 为准 |
+| `client.js` 或 `dist/client.js` | 浏览器侧：实际的 UI 行为 |
 | `locale/*.json` | 中英文标题与描述 |
 | `test/*.test.mjs` | 单元测试（`node --test`） |
 
@@ -54,7 +54,7 @@ scripts/
 | --- | --- | --- |
 | 高 · 输入框快捷键 | 公开设置槽和键盘事件，不替换宿主服务 | 按变化验证设置或一次按键。现有 `0.3.0-rc.5` 特例留待下次实际更新时移除，不单独发包。 |
 | 中 · Multiverse | 工具、网关、任务与 Windows 原生进程协作 | 检查变化接口，必要时运行一次 `desktop_exec`，不默认重跑图形、后台和权限矩阵。 |
-| 低 · 会话删除 | 替换核心服务，读写持久化格式，依赖内部源码 | 逐版精确声明，保留指纹、共享依赖检查和五服务联合就绪；只对改变的协议补行为回归。 |
+| 中 · 会话删除 | 会话菜单通过 Typert 调用 `workspaceRegistry.deleteSession` | [检查取消与确认时的请求转交](plugins/dsh-session-delete/README.md#构建与发布)。 |
 
 新增权限、持久化或内部依赖时重新评估信心。指纹不同表示需要看差异；指纹相同也不能证明未覆盖的接口没有变化。
 
@@ -69,14 +69,14 @@ scripts/
 | `compat` | 目标宿主或依赖兼容声明 | 直接验证该插件最短代表路径，不跑全套。 |
 | `host` / `both` | Host 逻辑 / 同时影响客户端 | 本地改动只补涉及的行为；只在客户端也受影响时验界面。 |
 
-回执 `checks.packages` 记录来源、范围、信心和验证方式。`link` 仅做本批官方链接与入口导入，`quick` 追加最短本机验证，`package` 追加该包的功能冒烟，不等于全量测试。输入框的 Host 配置只在相关范围检查；会话删除始终至少检查联合就绪，纯同步或非 Host 改动不提交测试删除。只在替代 AgentLoop 和桌面工具的交互确实变化且两个包都在授权批次时加 `--integration`；仅更新一端时按需用现有另一端验证，不为测试捎带发布。重开后仅补无法在隔离环境确认的受影响项；向用户说明覆盖范围，不把未测项报为通过。
+回执 `checks.packages` 记录来源、范围、信心和验证方式。`link` 检查本批官方链接与入口导入，`quick` 追加最短本机验证，`package` 追加该包的功能冒烟。输入框的 Host 配置只在相关范围检查。重开后仅补无法在隔离环境确认的受影响项，并向用户说明覆盖范围。
 
 ### 1. 选定长期不变的目录
 
 | 已接入插件 | `link:` 目标（相对仓库根） | 重开后按影响选取（不是必测清单） |
 | --- | --- | --- |
 | [输入框快捷键](<plugins/dsh-composer-enter-bindings/README.md>) | `.local-releases/dsh-composer-enter-bindings/` | Host 配置项、客户端设置行、原有 `enterMode` 与按键行为 |
-| [会话删除](<plugins/dsh-session-delete/README.md>) | `.local-releases/dsh-session-delete/` | 五个入口、工作区、删除菜单与 `session-deletion.confirm`，不删除用户会话 |
+| [会话删除](<plugins/dsh-session-delete/README.md>) | `.local-releases/dsh-session-delete/` | 核对 `session-deletion` 挂载，打开删除确认框后取消 |
 | [隔离测试桌面](<plugins/multiverse/README.md>) | `.local-releases/multiverse/` | 在新会话实际调用 `desktop_exec`，核对独立桌面和工作目录 |
 
 默认链接 `.local-releases/<包名>/`，在插件说明里写明。作用域包保留 `@scope/name` 层级。不要链接压缩包、带版本号的目录、`dist/` 或 `.build/`。发布目录是运行依赖，**不是缓存**：不要移动、删除或用 `git clean -x` 清理。新克隆的仓库需要先生成发布目录。
@@ -89,7 +89,7 @@ scripts/
 
 已有输入框快捷键和会话删除两个插件的 Windows Desktop 用户，可在外部 PowerShell 运行[一次性迁移脚本](<scripts/migrate-desktop-links.ps1>)。它等待用户完全退出 DSH（含托盘），再通过官方 CLI 一次切换两个来源并核对链接。`-CheckOnly` 只检查，不等待、不安装。日常更新不执行此脚本。
 
-**替换核心服务的插件**必须先结束需要保留的工作、完全退出 DSH（含托盘），再用 Desktop 自带的官方 CLI。以下是 Windows `desktop` profile 的单包首次安装或从旧压缩包迁移示例，在外部 PowerShell 执行：
+**涉及替换核心服务的旧版**（如会话删除 0.x）必须先结束需要保留的工作、完全退出 DSH（含托盘），再用 Desktop 自带的官方 CLI 迁移来源。以下是 Windows `desktop` profile 从旧压缩包迁移的示例，在外部 PowerShell 执行。已有固定链接时只走第 4 节，不重复绑定：
 
 ```powershell
 $cli = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'
@@ -103,15 +103,15 @@ $target = 'E:\dsh-plugins\.local-releases\dsh-session-delete'
 
 Agent 为每个新插件完成以下工作后再交付。已安装但未登记的仓库插件，先补齐接入条件再更新。登记不安装插件，也不授权发布。市场包、官方内置包和其他仓库的插件不在此队列中。
 
-1. **登记入口。** 在 [local-bundles.json](scripts/local-bundles.json) 增加包名。按 patch 插入顺序把每个 Host 行的 `id` 映射到 `package.json` 的 `exports` 键，如 `"example": { "confidence": "high", "entries": { "example-host": "." } }`。多入口参考会话删除。登记表不接受命令、路径或自定义重启动作。不要靠扫描 `.next` 自动信任新包。
+1. **登记入口。** 在 [local-bundles.json](scripts/local-bundles.json) 增加包名。按 patch 插入顺序把每个 Host 行的 `id` 映射到 `package.json` 的 `exports` 键，如 `"example": { "confidence": "high", "entries": { "example-host": "." } }`。登记表不接受命令、路径或自定义重启动作。不要靠扫描 `.next` 自动信任新包。
 2. **明确兼容范围。** `confidence` 按实际行为选 `high`、`medium`、`low`（未填按低）。各级均在包清单中声明 `engines.dsh`，按[前向兼容](#前向兼容)选范围。登记表不维护另一份版本名单。调整边界时验证下限、范围内的预发布与正式版、范围外的相邻版本。
-3. **提供包内功能测试。** 把 `scripts/smoke-linked.mjs` 和所需资源列入包的 `files`。Agent 使用 Desktop Electron 的 Node 模式执行，`process.argv[2]` 是独立候选的绝对路径。失败返回非零；成功最后一行输出 `PASS: linked <包名>@<版本>`。可参考[输入框测试](plugins/dsh-composer-enter-bindings/scripts/smoke-linked.mjs)。会话删除沿用五个服务共同就绪的专用检查。不要依赖源码、开发依赖或真实用户数据。
+3. **提供包内功能测试。** 把 `scripts/smoke-linked.mjs` 和所需资源列入包的 `files`。Agent 使用 Desktop Electron 的 Node 模式执行，`process.argv[2]` 是独立候选的绝对路径。失败返回非零；成功最后一行输出 `PASS: linked <包名>@<版本>`。可参考[输入框测试](plugins/dsh-composer-enter-bindings/scripts/smoke-linked.mjs)。不要依赖源码、开发依赖或真实用户数据。
 4. **只测真实交互。** 公共验收器检查本批 Host 行 ID、模块名、顺序和原始导出路径；有跨包依赖时只补受影响的联合测试，不枚举组合。新增原生进程、特殊导出或其他发布布局时，只补相应保护和测试。
 5. **写明上线检查。** 在插件 README 和上表记录构建、测试、固定目标、重开后的可观察结果。更新具备同一条件的多个插件时，可在一次授权范围内合批，复用一次退出和重开。
 
 `link:` 不会自动构建、安装新依赖或处理 DSH 升级造成的不兼容。出现这些变化时先按插件说明准备并验证新版本，不用版本豁免代替适配。
 
-**链接发布检查**：外部目录和 profile 内实体包的依赖查找规则不同。Host 从 DSH 共享的裸导入应在 `peerDependencies` 声明，并避免包管理器安装第二套宿主模块。发布之前用临时 profile 链接实际候选目录，通过官方 `PluginPackages` 导入所有 Host 入口；不要装入额外的解析兜底钩子。只检查目录、版本或 patch 不够。替换核心服务的包还须共同启动替代服务，并验证工作区及临时会话可见。参见[会话删除链接验收](<plugins/dsh-session-delete/scripts/smoke-linked.mjs>)。
+**链接发布检查**：外部目录和 profile 内实体包的依赖查找规则不同。Host 从 DSH 共享的裸导入应在 `peerDependencies` 声明，并避免包管理器安装第二套宿主模块。发布之前用临时 profile 链接实际候选目录，通过官方 `PluginPackages` 导入所有 Host 入口；不要装入额外的解析兜底钩子。参见[统一链接检查](scripts/check-local-links.mjs)。替换核心服务的包还须共同启动替代服务，并验证工作区及临时会话可见。
 
 ### 4. Windows Desktop 按需重启更新
 
@@ -157,7 +157,7 @@ Agent 为每个新插件完成以下工作后再交付。已安装但未登记�
 
 ### 5. 停用与卸载
 
-临时不用只停用整个 bundle，保留链接。确定弃用才通过 **Plugins** 或 `remove_bundle` 按包名卸载。核心服务插件仍须完全退出 DSH 后用官方 CLI，例如：
+临时不用只停用整个 bundle，保留链接。确定弃用才通过 **Plugins** 或 `remove_bundle` 按包名卸载。仍在使用核心服务替换版（例如会话删除 0.x）时，须完全退出 DSH 后用官方 CLI：
 
 ```powershell
 & "$env:LOCALAPPDATA\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop remove dsh-session-delete
