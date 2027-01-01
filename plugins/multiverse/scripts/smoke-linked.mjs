@@ -30,7 +30,10 @@ async function verify() {
   for (const pkg of ['@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-typert-protocol', '@deepseek-ai/cordis']) {
     const version = installed(`${pkg}/package.json`).version
     assert.equal(manifest.peerDependenciesMeta[pkg].optional, true)
-    if (pkg !== '@deepseek-ai/cordis') assert.equal(version, current, `Mixed ${pkg} and runtime`)
+    if (pkg !== '@deepseek-ai/cordis') {
+      assert.equal(manifest.peerDependencies[pkg], manifest.engines.dsh, `Stale range for ${pkg}`)
+      assert.equal(version, current, `Mixed ${pkg} and runtime`)
+    }
   }
   const profile = loadProfileDirectory('dsh', dir, anchor, { userLayer: false })
   assert.deepEqual(profile.skippedBundles, [])

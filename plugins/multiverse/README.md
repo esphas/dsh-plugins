@@ -1,4 +1,4 @@
-# Multiverse 0.3.2 · 隔离桌面
+# Multiverse · 隔离桌面
 
 点击输入框工具栏的显示器图标，打开右侧的「隔离桌面」标签页。和「草图」一样，悬停约 350 毫秒后显示提示，键盘聚焦时立即显示，按 Esc 收起。同一分栏中再次点击会回到已有标签，不替换「任务管理」等其他页面。窄窗口下沿用 DSH 的全屏布局。
 
@@ -76,7 +76,7 @@ exit $p.ExitCode
 
 在本目录用 Windows PowerShell 7，安装 Node 22、pnpm，并使用系统 .NET Framework x64 编译器。链接验收需要 DSH Desktop 的 `DSH_NODE_EXECUTABLE` 和 `DSH_INSTALL_DIR`。
 
-**中等兼容信心。** 0.3.3 的 `engines.dsh` 和 DSH 共享依赖覆盖 `>=0.4.0-rc.1 <0.4.1-0`，即本轮后续 RC 和正式版。工具、网关、任务和原生进程比纯界面更依赖本机。换宿主只核对实际变化的接口；先直接试一次 `desktop_exec`，不用把未来版本写成负例或重复维护版本白名单。
+**中等兼容信心。** 从 0.3.4 起，`engines.dsh` 和 DSH 共享依赖均声明 `^0.4.0-rc.1`，预期覆盖从该 RC 起的整个 `0.4.x` 系列。宿主换版后功能正常就不发包。若工具、网关、任务或原生进程接口变化，按影响选测，通常运行一次 `desktop_exec` 即可。越界时按[仓库前向兼容规范](../../README.md#前向兼容)核对实现。
 
 `./scripts/candidate.ps1 -Node $node -Pnpm $pnpm` 默认只构建、打包并解包到独立 `dist/candidate-*/package/`，不表示验收通过。仅同步上游不重跑开发机套件。只改界面时按源码显式标 `client`，不要因重新编译导致 EXE 摘要不同而加测 Runner。改预览、会话路由或原生进程时分别选 `test/preview.test.mjs`、`test/session.test.mjs` 或 `test/runner.test.mjs` 中相关用例。入队的 `quick` 只验一次原生工具调用、目录、编码和退出码。只有改动确实横跨图形、网关、后台任务与沙箱时才选 `-FullSmoke` 做完整集成验证，不作为每次打包的前置步骤。
 
