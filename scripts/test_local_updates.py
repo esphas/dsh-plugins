@@ -78,6 +78,24 @@ class QueueFixture(unittest.TestCase):
 
 
 class ReviewTests(QueueFixture):
+    def test_diagnose_separates_release_and_checkout(self):
+        pub = self.q.pubs[COMPOSER]
+        pub.current.mkdir()
+        api.CreateJunction(str(pub.current), str(pub.link))
+        source = self.root / 'plugins' / COMPOSER / 'package.json'
+        source.parent.mkdir(parents=True)
+        old = dict(name=COMPOSER, version='0.1.1', engines={'dsh': '=0.1.0'})
+        (pub.current / 'package.json').write_text(json.dumps(old))
+        source.write_text(json.dumps(dict(old, version='0.1.2', engines={'dsh': '*'})))
+        item = self.q.diagnose()['packages'][COMPOSER]
+        self.assertFalse(item['admitted'])
+        self.assertEqual(item['unmet'], {'engines.dsh': '=0.1.0'})
+        self.assertTrue(item['sourceManifest']['admitted'])
+        self.assertEqual(item['sourceManifest']['version'], '0.1.2')
+        source.write_text('not JSON')
+        self.assertIn('error', self.q.diagnose()['packages'][COMPOSER]['sourceManifest'])
+        self.assertNotIn('sourceManifest', self.q.installed_compatibility()['packages'][COMPOSER])
+
     def test_scope_and_origin(self):
         self.pack_source()
         pub = self.q.pubs[COMPOSER]

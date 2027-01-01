@@ -224,37 +224,51 @@ class Queue:
             data['state'] = 'interrupted'
         return data
 
-    def installed_compatibility(self):
+    def installed_compatibility(self, *, include_source=False):
         # Works even when all plugin modules were rejected. No profile load or code from
         # installed bundles. Use DSH's own evaluator, not a second semver implementation.
-        installed = {}
+        manifests = {}
         for name, pub in self.pubs.items():
+            pair = manifests[name] = {}
             try:
                 require(pub.link.resolve(strict=True) == pub.current, f'Unexpected link: {name}')
-                installed[name] = read(pub.current / 'package.json')
+                pair['release'] = read(pub.current / 'package.json')
             except (OSError, ValueError, RuntimeError) as exc:
-                installed[name] = {'error': str(exc)}
+                pair['release'] = {'error': str(exc)}
+            if include_source:
+                try:
+                    pair['source'] = read(self.root / 'plugins' / name / 'package.json')
+                except (OSError, ValueError, RuntimeError) as exc:
+                    pair['source'] = {'error': str(exc)}
         script = """
         const path = require('node:path');
         const local = require('node:module').createRequire(path.join(process.env.DSH_INSTALL_DIR, 'package.json'));
         const {getDshRuntimeVersion, evaluatePluginCompatibility} = local('@deepseek-ai/dsh-app-boot');
         const version = getDshRuntimeVersion(), packages = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
-        for (const [name, m] of Object.entries(packages)) {
-          if (m.error) continue;
+        function inspect(name, m) {
+          if (m?.error) return m;
           if (m.name !== name) throw Error('Unexpected package ' + name);
-          packages[name] = {version:m.version, requirement:m.engines?.dsh,
-                            admitted:evaluatePluginCompatibility(m,{},version) === undefined};
+          const issue = evaluatePluginCompatibility(m, {}, version);
+          return {version:m.version, requirement:m.engines?.dsh, admitted:issue === undefined,
+                  unmet:issue?.requirements};
+        }
+        for (const [name, pair] of Object.entries(packages)) {
+          const release = packages[name] = inspect(name, pair.release);
+          if (!Object.hasOwn(pair, 'source')) continue;
+          // A broken checkout must not hide the linked release's verdict.
+          try { release.sourceManifest = inspect(name, pair.source); }
+          catch (e) { release.sourceManifest = {error:e.message}; }
         }
         console.log(JSON.stringify({version,packages}));
         """
-        result = subprocess.run([EXE, '-e', script], input=json.dumps(installed), capture_output=True,
+        result = subprocess.run([EXE, '-e', script], input=json.dumps(manifests), capture_output=True,
                                 env=dict(os.environ, ELECTRON_RUN_AS_NODE='1', DSH_INSTALL_DIR=str(ANCHOR)),
                                 creationflags=subprocess.CREATE_NO_WINDOW, encoding='utf-8', timeout=20)
         require(result.returncode == 0, result.stderr[-1200:])
         return json.loads(result.stdout)
 
     def diagnose(self):
-        report = self.installed_compatibility()
+        report = self.installed_compatibility(include_source=True)
         for name, package in report['packages'].items():
             package['confidence'] = BUNDLES[name].get('confidence', 'low')
         state = self.status()

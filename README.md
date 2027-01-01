@@ -107,7 +107,9 @@ Agent 为每个新插件完成以下工作后再交付。已安装但未登记�
 
 #### 操作流程（由 Agent 执行）
 
-1. 核对 `Runtime.getVersion`、`list_bundles`、`source`、启用状态和实际目录。先查 [本地队列](scripts/local_updates.py) 的 `status` 和 `diagnose`。后者用官方加载器判断安装清单的准入条件，即使插件已被拒载也能用；它不代表 Host 已挂载。没有自动批准未知版本的逻辑。
+1. 核对 `Runtime.getVersion`、`list_bundles`、`source`、启用状态和实际目录。先查 [本地队列](scripts/local_updates.py) 的 `status` 和 `diagnose`。后者用官方加载器判断安装清单的准入条件，即使插件已被拒载也能用；它不代表 Host 已挂载。
+   - `packages.<包名>.admitted` 指固定链接的正式包，`unmet` 是宿主拒载的具体要求；`sourceManifest` 是同一宿主对仓库源码清单的独立判断。`target` 只来自最近一批回执，不代表源码版本。
+   - 正式包通过且功能正常，不为宿主换版重发。正式包被拒而源码通过，先看是否已有未发布的修复，不重复改版本或重装链接。两者都被拒时再查升级指南和实际接口；版本声明不匹配本身不是破坏性变更的证据。
 2. 仅在用户授权发布后，按上表选测、构建并核验存档。版本用递增的 `X.Y.Z`，保留 `plugins/<包名>/<包名>-<版本>.tgz`（作用域包 `@scope/name` 的存档名为 `scope-name-<版本>.tgz`）。将 `package/` 内完整内容安全解包到**全新** `.local-releases/<包名>.next`，使用常规继承权限的独立目录，无源码链接、私有依赖或硬链接。每个授权包传一组 `--package`，填写实际审核的版本和 SHA-256。`$python` 使用 `load_workspace_dependencies` 返回的 Python 3.12；以下为 Agent 在仓库根目录的示例：
 
    ```powershell
