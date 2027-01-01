@@ -125,17 +125,13 @@ def registered_bundles(path):
     for name, spec in bundles.items():
         require(re.fullmatch(r'(?:@[a-z0-9][a-z0-9_-]*/)?[a-z0-9][a-z0-9_-]*', name)
                 and not Path(name).is_reserved(), f'Unsafe local package name: {name}')
-        require(isinstance(spec, dict) and set(spec) <= {'entries', 'reviewedDsh', 'confidence'}
+        require(isinstance(spec, dict) and set(spec) <= {'entries', 'confidence'}
                 and isinstance(spec.get('entries'), dict) and spec['entries'], f'Invalid entries: {name}')
         require(spec.get('confidence', 'low') in ('low', 'medium', 'high'), f'Invalid confidence: {name}')
         for row, key in spec['entries'].items():
             require(row and row not in row_ids and isinstance(key, str) and re.fullmatch(r'\.(?:/[a-zA-Z0-9_-]+)*', key),
                     f'Invalid or duplicate Host entry: {name} / {row}')
             row_ids.add(row)
-        if 'reviewedDsh' in spec:
-            require(isinstance(spec['reviewedDsh'], list) and spec['reviewedDsh'] and all(
-                isinstance(v, str) and re.fullmatch(r'\d+\.\d+\.\d+(-[\w.-]+)?', v) for v in spec['reviewedDsh']),
-                f'Expected exact reviewed DSH versions: {name}')
     return bundles
 
 

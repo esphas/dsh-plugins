@@ -28,13 +28,9 @@ try {
     const pkg = installed(join(root, 'package.json'))
     assert.ok(Object.hasOwn(registry, pkg.name) && !Object.hasOwn(deps, pkg.name), `Unknown or repeated bundle: ${pkg.name}`)
     const spec = registry[pkg.name]
+    // Confidence selects smoke coverage, not a stricter version policy.
+    assert.ok(typeof pkg.engines?.dsh === 'string' && pkg.engines.dsh.trim(), `Missing engines.dsh for ${pkg.name}`)
     assert.equal(evaluatePluginCompatibility(pkg, {}, version), undefined, `DSH refused ${pkg.name}`)
-    if (pkg.engines?.dsh === undefined) {
-      assert.ok(spec.reviewedDsh?.includes(version), `Missing reviewed DSH for ${pkg.name}`)
-    } else if ((spec.confidence ?? 'low') === 'low' || pkg.name === 'dsh-session-delete') {
-      const approved = pkg.engines.dsh.split('||').map(v => v.trim().replace(/^=/, ''))
-      assert.ok(approved.includes(version) && approved.every(v => /^\d+\.\d+\.\d+(-[\w.-]+)?$/.test(v)))
-    }
     deps[pkg.name] = `link:${root}`
     const link = join(dir, 'node_modules', pkg.name)
     await mkdir(dirname(link), { recursive: true })

@@ -120,7 +120,8 @@ class ReviewTests(QueueFixture):
         # Both quick branches, but merely batching these packages must not start the joint test.
         self.pack_source('dsh-session-delete')
         self.pack_source('multiverse')
-        runtime = u.read(self.q.pubs['dsh-session-delete'].next / 'dist/build-info.json')['dshVersion']
+        # The artifact may have been compiled on a different compatible Desktop.
+        runtime = self.q.installed_compatibility()['version']
         data = self.q.stage(self.pins, runtime, reviews={'dsh-session-delete': ('upstream', 'auto'),
                                                         'multiverse': ('local', 'compat')})
         core, desktop, linked = data['preflight']
@@ -164,7 +165,7 @@ class BatchTests(QueueFixture):
                 (pub.current / 'package.json').write_text(json.dumps(dict(name=name, version='0.0.0')))
             api.CreateJunction(str(pub.current), str(pub.link))
             self.pins[name] = (version, hashlib.sha256(dest.read_bytes()).hexdigest())
-        self.runtime = u.read(self.q.pubs['dsh-session-delete'].next / 'dist/build-info.json')['dshVersion']
+        self.runtime = self.q.installed_compatibility()['version']
 
     def stage(self):
         with patch.object(u.Queue, 'smoke', return_value=['fixture']):
